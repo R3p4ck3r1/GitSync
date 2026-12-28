@@ -1324,6 +1324,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get enableLineWrap => '在编辑器中启用自动换行';
 
   @override
+  String get disableMmap => 'Disable Memory Mapped Files';
+
+  @override
+  String get disableMmapDescription => 'Work around clone and sync failures on shared storage. Uses more memory and may be slower.';
+
+  @override
   String get excludeFromRecents => '从最近使用中排除';
 
   @override
@@ -2213,6 +2219,15 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get errorLegacyVersionMessage =>
       'This is a known issue on some devices. The last legacy version of the app works around it, with some features missing.';
+
+  @override
+  String get errorMmapMessage => 'This is a known issue on some devices with shared storage. Toggling memory mapped files may work around it.';
+
+  @override
+  String get errorToggleMmapLabel => 'Toggle memory mapped files';
+
+  @override
+  String get errorToggleMmapDescription => 'Switches memory mapped files on or off for libgit2. Try the operation again after toggling.';
 
   @override
   String get errorGetLegacyLabel => 'Get legacy version';

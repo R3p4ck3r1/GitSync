@@ -118,6 +118,11 @@ class _GlobalSettingsMain extends ConsumerState<GlobalSettingsMain> with Widgets
       });
   }
 
+  Future<void> _setDisableMmap(bool disable) async {
+    await GitManager.setDisableMmap(disable);
+    if (mounted) setState(() {});
+  }
+
   Future<void> _openDefaultSyncMessageSheet() async {
     final message = await repoManager.getString(StorageKey.repoman_defaultSyncMessage);
     final timeFormat = await repoManager.getString(StorageKey.repoman_defaultSyncMessageTimeFormat);
@@ -1033,6 +1038,21 @@ class _GlobalSettingsMain extends ConsumerState<GlobalSettingsMain> with Widgets
                       ),
                     ),
                     SizedBox(height: spaceSM),
+                    FutureBuilder(
+                      future: repoManager.getBool(StorageKey.repoman_disableMmap),
+                      builder: (context, disableMmapSnapshot) {
+                        final disabled = disableMmapSnapshot.data ?? false;
+                        return UiSettingsRow(
+                          icon: FontAwesomeIcons.solidHardDrive,
+                          title: context.t.disableMmap,
+                          subtitle: context.t.disableMmapDescription,
+                          iconColour: disabled ? context.colours.tertiaryWarning : null,
+                          onTap: () => _setDisableMmap(!disabled),
+                          trailing: UiSettingsSwitch(value: disabled, onChanged: _setDisableMmap),
+                        );
+                      },
+                    ),
+                    SizedBox(height: spaceXS),
                     Builder(
                       builder: (context) {
                         final hasPremium = ref.watch(premiumStatusProvider);

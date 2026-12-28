@@ -2740,6 +2740,18 @@ abstract class AppLocalizations {
   /// **'Enable Line Wrap in Editors'**
   String get enableLineWrap;
 
+  /// No description provided for @disableMmap.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable Memory Mapped Files'**
+  String get disableMmap;
+
+  /// No description provided for @disableMmapDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Work around clone and sync failures on shared storage. Uses more memory and may be slower.'**
+  String get disableMmapDescription;
+
   /// No description provided for @excludeFromRecents.
   ///
   /// In en, this message translates to:
@@ -4509,6 +4521,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This is a known issue on some devices. The last legacy version of the app works around it, with some features missing.'**
   String get errorLegacyVersionMessage;
+
+  /// No description provided for @errorMmapMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This is a known issue on some devices with shared storage. Toggling memory mapped files may work around it.'**
+  String get errorMmapMessage;
+
+  /// No description provided for @errorToggleMmapLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle memory mapped files'**
+  String get errorToggleMmapLabel;
+
+  /// No description provided for @errorToggleMmapDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Switches memory mapped files on or off for libgit2. Try the operation again after toggling.'**
+  String get errorToggleMmapDescription;
 
   /// No description provided for @errorGetLegacyLabel.
   ///

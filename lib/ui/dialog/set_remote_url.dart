@@ -1,81 +1,59 @@
-import 'package:GitSync/api/helper.dart';
-import 'package:flutter/material.dart' as mat;
-import 'package:flutter/material.dart';
+import 'package:GitSync/constant/dimens.dart';
 import 'package:GitSync/global.dart';
-import '../../../constant/dimens.dart';
-import '../../../ui/dialog/base_alert_dialog.dart';
+import 'package:GitSync/ui/dialog/base_alert_dialog.dart';
+import 'package:GitSync/ui/dialog/ui_dialog.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' as mat;
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:sprintf/sprintf.dart';
 
-Future<void> showDialog(BuildContext context, String? oldRemoteUrl, Future<void> Function(String newRemoteUrl) callback) async {
-  final newRemoteController = TextEditingController(text: oldRemoteUrl);
+Future<String?> showDialog(BuildContext context, {required String remoteName, required String initialUrl}) {
+  final urlController = TextEditingController(text: initialUrl);
 
-  // TODO: Dialog doesn't open without this (investigate)
-  await Future.delayed(Duration(milliseconds: 500));
-
-  return await mat.showDialog(
+  return mat.showDialog<String>(
     context: context,
-    builder: (BuildContext context) => BaseAlertDialog(
-      expandable: false,
-      backgroundColor: colours.secondaryDark,
-      title: SizedBox(
-        width: MediaQuery.of(context).size.width,
-        child: Text(
-          t.setRemoteUrl.toUpperCase(),
-          style: TextStyle(color: colours.primaryLight, fontSize: textXL, fontWeight: FontWeight.bold),
-        ),
-      ),
-      content: SingleChildScrollView(
-        child: ListBody(
-          children: [
-            SizedBox(height: spaceMD),
-            TextField(
-              contextMenuBuilder: globalContextMenuBuilder,
-              controller: newRemoteController,
-              maxLines: 1,
-              style: TextStyle(
-                color: colours.primaryLight,
-                fontWeight: FontWeight.bold,
-                decoration: TextDecoration.none,
-                decorationThickness: 0,
-                fontSize: textMD,
-              ),
-              decoration: InputDecoration(
-                fillColor: colours.tertiaryDark,
-                filled: true,
-                border: const OutlineInputBorder(borderRadius: BorderRadius.all(cornerRadiusSM), borderSide: BorderSide.none),
-                isCollapsed: true,
-                label: Text(
-                  t.remoteUrl.toUpperCase(),
-                  style: TextStyle(color: colours.secondaryLight, fontSize: textSM, fontWeight: FontWeight.bold),
+    builder: (BuildContext context) => StatefulBuilder(
+      builder: (context, setState) {
+        final canSave = urlController.text.trim().isNotEmpty && urlController.text.trim() != initialUrl;
+        return BaseAlertDialog(
+          title: SizedBox(
+            width: uiDialogWidth(context),
+            child: Text(context.t.editRemoteUrl, style: uiDialogTitleStyle(context)),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(sprintf(context.t.setRemoteUrlDescription, [remoteName]), style: uiDialogBodyStyle(context)),
+                SizedBox(height: spaceMD),
+                uiDialogTextField(
+                  context,
+                  controller: urlController,
+                  label: context.t.remoteUrl,
+                  hint: context.t.remoteUrlHint,
+                  autofocus: true,
+                  onChanged: (_) => setState(() {}),
                 ),
-                floatingLabelBehavior: FloatingLabelBehavior.always,
-                contentPadding: const EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceSM),
-                isDense: true,
-              ),
+              ],
+            ),
+          ),
+          actions: [
+            uiDialogActionButton(context, context.t.cancel),
+            uiDialogActionButton(
+              context,
+              context.t.save,
+              icon: FontAwesomeIcons.check,
+              colour: canSave ? context.colours.tertiaryInfo : context.colours.tertiaryDark,
+              textColour: canSave ? context.colours.tertiaryDark : context.colours.tertiaryLight,
+              onPressed: () {
+                if (!canSave) return;
+                Navigator.of(context).pop(urlController.text.trim());
+              },
             ),
           ],
-        ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          child: Text(
-            t.cancel.toUpperCase(),
-            style: TextStyle(color: colours.primaryLight, fontSize: textMD),
-          ),
-          onPressed: () {
-            Navigator.of(context).canPop() ? Navigator.pop(context) : null;
-          },
-        ),
-        TextButton(
-          child: Text(
-            t.modify.toUpperCase(),
-            style: TextStyle(color: colours.primaryPositive, fontSize: textMD),
-          ),
-          onPressed: () async {
-            callback(newRemoteController.text);
-            Navigator.of(context).canPop() ? Navigator.pop(context) : null;
-          },
-        ),
-      ],
+        );
+      },
     ),
   );
 }

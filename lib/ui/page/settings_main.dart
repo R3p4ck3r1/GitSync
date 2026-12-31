@@ -1,10 +1,10 @@
 import 'package:GitSync/api/logger.dart';
 import 'package:GitSync/api/manager/storage.dart';
 import 'package:GitSync/type/git_provider.dart';
-import 'package:GitSync/ui/component/button_setting.dart';
+import 'package:fluttertoast/fluttertoast.dart';
+import 'package:sprintf/sprintf.dart';
 import 'package:GitSync/ui/component/sync_client_mode_toggle.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:showcaseview/showcaseview.dart';
 import '../../../api/helper.dart';
@@ -12,588 +12,304 @@ import '../../../api/manager/git_manager.dart';
 import '../../../constant/dimens.dart';
 import '../../../constant/strings.dart';
 import '../../../global.dart';
-import '../../../ui/component/item_setting.dart';
 import 'package:GitSync/providers/riverpod_providers.dart';
-import 'package:GitSync/ui/component/provider_builder.dart';
-import 'package:GitSync/ui/dialog/import_priv_key.dart' as ImportPrivKeyDialog;
+import 'package:GitSync/ui/component/ui_settings.dart';
+import 'package:GitSync/ui/dialog/confirm_untrack_all.dart';
+import 'package:GitSync/ui/dialog/settings_sheets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class SettingsMain extends ConsumerStatefulWidget {
-  const SettingsMain({super.key, this.showcaseAuthorDetails = false, this.openGlobalSettings});
+  const SettingsMain({super.key, this.showcaseAuthorDetails = false});
 
   final bool showcaseAuthorDetails;
-  final VoidCallback? openGlobalSettings;
 
   @override
   ConsumerState<SettingsMain> createState() => _SettingsMain();
 }
 
-class _SettingsMain extends ConsumerState<SettingsMain> with WidgetsBindingObserver, TickerProviderStateMixin {
-  late AnimationController _pulseController;
-  bool _borderVisible = false;
-  final _controller = ScrollController();
+class _SettingsMain extends ConsumerState<SettingsMain> {
   late final _authorDetailsKey = GlobalKey();
-  bool atTop = true;
   bool unstaging = false;
-  bool ignoreChanged = false;
-  final _landscapeScrollControllerLeft = ScrollController();
-  final _landscapeScrollControllerRight = ScrollController();
-
-  Future<String> readGitignore = runGitOperation<String>(LogType.ReadGitIgnore, (event) => event?["result"] ?? "");
-  Future<String> readGitInfoExclude = runGitOperation<String>(LogType.ReadGitInfoExclude, (event) => event?["result"] ?? "");
+  late Future<String?> _commitSigningKeyFuture;
   Future<bool> getDisableSsl = runGitOperation<bool>(LogType.GetDisableSsl, (event) => event?["result"] ?? false);
-
-  static const duration = Duration(seconds: 1);
+  String _gitIgnoreContent = "";
+  String _gitInfoExcludeContent = "";
+  int get _ignorePatternCount => [
+    ..._gitIgnoreContent.split("\n"),
+    ..._gitInfoExcludeContent.split("\n"),
+  ].where((line) => line.trim().isNotEmpty && !line.trim().startsWith("#")).length;
 
   @override
   void initState() {
     super.initState();
-    _controller.addListener(() {
-      atTop = _controller.offset <= 0;
-      if (mounted) setState(() {});
-    });
-
-    _landscapeScrollControllerLeft.addListener(() {
-      if (_landscapeScrollControllerLeft.offset != _landscapeScrollControllerRight.offset &&
-          _landscapeScrollControllerLeft.offset <= _landscapeScrollControllerRight.position.maxScrollExtent) {
-        _landscapeScrollControllerRight.jumpTo(_landscapeScrollControllerLeft.offset);
-      }
-    });
-    _landscapeScrollControllerRight.addListener(() {
-      if (_landscapeScrollControllerLeft.offset != _landscapeScrollControllerRight.offset &&
-          _landscapeScrollControllerRight.offset <= _landscapeScrollControllerLeft.position.maxScrollExtent) {
-        _landscapeScrollControllerLeft.jumpTo(_landscapeScrollControllerRight.offset);
-      }
-    });
-
-    _pulseController = AnimationController(duration: duration, vsync: this);
-    _pulseController.stop();
-
-    _pulseController.addListener(() {
-      _borderVisible = _pulseController.value > 0.5;
-      if (mounted) setState(() {});
-    });
+    _commitSigningKeyFuture = uiSettingsManager.getStringNullable(StorageKey.setman_gitCommitSigningKey);
+    _loadIgnoreFiles();
 
     if (widget.showcaseAuthorDetails) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
         ShowCaseWidget.of(context).startShowCase([_authorDetailsKey]);
       });
     }
   }
 
-  @override
-  void dispose() {
-    _pulseController.dispose();
-    super.dispose();
+  Future<(String, String)> _readIgnoreFiles() async {
+    if (demo) return ("", "");
+    final gitignore = await runGitOperation<String>(LogType.ReadGitIgnore, (event) => event?["result"] ?? "");
+    final exclude = await runGitOperation<String>(LogType.ReadGitInfoExclude, (event) => event?["result"] ?? "");
+    return (gitignore, exclude);
   }
 
-  void writeGitignore(String gitignoreString) async {
-    if (!ignoreChanged) {
-      ignoreChanged = true;
-      _pulseController.repeat(reverse: true);
-      if (mounted) setState(() {});
-    }
-
-    await runGitOperation(LogType.WriteGitIgnore, (event) => event, {"gitignoreString": gitignoreString});
-    readGitignore = runGitOperation<String>(LogType.ReadGitIgnore, (event) => event?["result"] ?? "");
+  Future<void> _loadIgnoreFiles() async {
+    try {
+      final values = await _readIgnoreFiles();
+      if (!mounted) return;
+      setState(() {
+        _gitIgnoreContent = values.$1;
+        _gitInfoExcludeContent = values.$2;
+      });
+    } catch (_) {}
   }
 
-  void writeGitInfoExclude(String gitInfoExcludeString) async {
-    if (!ignoreChanged) {
-      ignoreChanged = true;
-      _pulseController.repeat(reverse: true);
-      if (mounted) setState(() {});
+  Future<void> _openIgnoreFilesSheet() async {
+    final values = await _readIgnoreFiles();
+    if (!mounted) return;
+    final result = await showIgnoreFilesSettingsSheet(context, initialGitIgnore: values.$1, initialExclude: values.$2);
+    if (result == null || !mounted) return;
+    try {
+      await runGitOperation(LogType.WriteGitIgnore, (event) => event, {"gitignoreString": result.$1});
+      await runGitOperation(LogType.WriteGitInfoExclude, (event) => event, {"gitInfoExcludeString": result.$2});
+      if (!mounted) return;
+      setState(() {
+        _gitIgnoreContent = result.$1;
+        _gitInfoExcludeContent = result.$2;
+      });
+    } catch (e) {
+      final message = e.toString().replaceFirst("Exception: ", "");
+      if (mounted) Fluttertoast.showToast(msg: message, toastLength: Toast.LENGTH_LONG, gravity: null);
     }
-    await runGitOperation(LogType.WriteGitInfoExclude, (event) => event, {"gitInfoExcludeString": gitInfoExcludeString});
-    readGitInfoExclude = runGitOperation<String>(LogType.ReadGitInfoExclude, (event) => event?["result"] ?? "");
+  }
+
+  Future<void> _confirmUntrackAll() async {
+    final confirmed = await showConfirmUntrackAllDialog(context);
+    if (confirmed != true || !mounted) return;
+    setState(() => unstaging = true);
+    try {
+      await runGitOperation(LogType.UntrackAll, (event) => event);
+      if (!mounted) return;
+      Fluttertoast.showToast(msg: context.t.untrackedAllFiles, toastLength: Toast.LENGTH_SHORT, gravity: null);
+    } catch (e) {
+      final message = e.toString().replaceFirst("Exception: ", "");
+      if (mounted) Fluttertoast.showToast(msg: message, toastLength: Toast.LENGTH_LONG, gravity: null);
+    } finally {
+      if (mounted) setState(() => unstaging = false);
+    }
+  }
+
+  String _ignorePatternSubtitle(BuildContext context) {
+    final count = _ignorePatternCount;
+    if (count == 0) return context.t.noPatterns;
+    return sprintf(count == 1 ? context.t.patternCountOne : context.t.patternCountMany, ["$count"]);
+  }
+
+  Future<void> _openAuthorSheet() async {
+    final name = await ref.read(authorNameProvider.future).catchError((_) => "");
+    final email = await ref.read(authorEmailProvider.future).catchError((_) => "");
+    if (!mounted) return;
+    final result = await showAuthorSettingsSheet(
+      context,
+      title: context.t.authorTitle,
+      subtitle: context.t.authorSheetSubtitle,
+      initialName: name,
+      initialEmail: email,
+      nameLabel: context.t.authorNameLabel,
+      emailLabel: context.t.authorEmailLabel,
+    );
+    if (result == null || !mounted) return;
+    await ref.read(authorNameProvider.notifier).set(result.$1);
+    await ref.read(authorEmailProvider.notifier).set(result.$2);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openSyncMessageSheet() async {
+    final message = await ref.read(syncMessageProvider.future).catchError((_) => "");
+    final timeFormat = await uiSettingsManager.getSyncMessageTimeFormat();
+    if (!mounted) return;
+    final result = await showSyncMessageSettingsSheet(
+      context,
+      title: context.t.syncMessageTitle,
+      subtitle: context.t.syncMessageSheetSubtitle,
+      initialMessage: message,
+      initialTimeFormat: timeFormat,
+      messageLabel: context.t.syncMessageLabel,
+      timeFormatLabel: context.t.syncMessageTimeFormatLabel,
+    );
+    if (result == null || !mounted) return;
+    await ref.read(syncMessageProvider.notifier).set(result.$1);
+    await uiSettingsManager.setStringNullable(StorageKey.setman_syncMessageTimeFormat, result.$2);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openCommitSigningSheet() async {
+    await showCommitSigningSheet(
+      context,
+      onChanged: () {
+        if (!mounted) return;
+        setState(() {
+          _commitSigningKeyFuture = uiSettingsManager.getStringNullable(StorageKey.setman_gitCommitSigningKey);
+        });
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _commitSigningKeyFuture = uiSettingsManager.getStringNullable(StorageKey.setman_gitCommitSigningKey);
+    });
+  }
+
+  Future<void> _openPostFooterSheet() async {
+    final current = await ref.read(postFooterProvider.future).catchError((_) => "");
+    if (!mounted) return;
+    final result = await showPostFooterSettingsSheet(context, initial: current);
+    if (result == null || !mounted) return;
+    await ref.read(postFooterProvider.notifier).set(result);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _setDisableSsl(bool disable) async {
+    await runGitOperation(LogType.SetDisableSsl, (event) => event, {"disable": disable});
+    getDisableSsl = runGitOperation<bool>(LogType.GetDisableSsl, (event) => event?["result"] ?? false);
+    if (mounted) setState(() {});
+  }
+
+  Widget _authorRow(BuildContext context, String name, String email) {
+    final summary = [name.trim(), email.trim()].where((value) => value.isNotEmpty).join(" · ");
+    return Showcase(
+      key: _authorDetailsKey,
+      description: context.t.authorDetailsShowcasePrompt,
+      tooltipBackgroundColor: context.colours.tertiaryInfo,
+      textColor: context.colours.secondaryDark,
+      targetBorderRadius: BorderRadius.all(cornerRadiusMD),
+      descTextStyle: TextStyle(fontSize: textMD, fontWeight: FontWeight.w500, color: context.colours.primaryDark),
+      targetPadding: EdgeInsets.all(spaceSM),
+      child: UiSettingsRow(
+        icon: FontAwesomeIcons.solidUser,
+        title: context.t.authorTitle,
+        subtitle: summary.isEmpty ? context.t.authorSheetSubtitle : summary,
+        onTap: _openAuthorSheet,
+      ),
+    );
+  }
+
+  Widget _syncMessageRow(BuildContext context, String message) => UiSettingsRow(
+    icon: FontAwesomeIcons.solidMessage,
+    title: context.t.syncMessageLabel,
+    subtitle: message.trim().isEmpty ? context.t.syncMessageSheetSubtitle : message,
+    onTap: _openSyncMessageSheet,
+  );
+
+  Widget _commitSigningRow(BuildContext context) => FutureBuilder<String?>(
+    future: _commitSigningKeyFuture,
+    builder: (context, snapshot) {
+      final key = snapshot.data;
+      final provider = ref.watch(gitProviderProvider).valueOrNull;
+      final usingAuthKey = provider == GitProvider.SSH && key == "";
+      final imported = (key != null && key.isNotEmpty) || usingAuthKey;
+      return UiSettingsRow(
+        icon: FontAwesomeIcons.key,
+        title: context.t.commitSigningTitle,
+        subtitle: imported ? (usingAuthKey ? context.t.authKeyInUse : context.t.commitKeyImported) : context.t.noKeyImported,
+        status: imported ? context.t.statusOn : context.t.statusOff,
+        iconColour: imported ? context.colours.tertiaryPositive : null,
+        onTap: _openCommitSigningSheet,
+      );
+    },
+  );
+
+  Widget _postFooterRow(BuildContext context, String postFooter) {
+    final status = postFooter == defaultPostFooter ? null : (postFooter.trim().isEmpty ? context.t.statusOff : context.t.custom);
+    return UiSettingsRow(
+      icon: FontAwesomeIcons.solidComment,
+      title: context.t.postFooterTitle,
+      subtitle: context.t.postFooterSheetSubtitle,
+      status: status,
+      onTap: _openPostFooterSheet,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final authorName = ref.watch(authorNameProvider).valueOrNull ?? "";
+    final authorEmail = ref.watch(authorEmailProvider).valueOrNull ?? "";
+    final syncMessage = ref.watch(syncMessageProvider).valueOrNull ?? "";
+    final gitDirPath = ref.watch(gitDirPathProvider).valueOrNull;
+    final provider = ref.watch(gitProviderProvider).valueOrNull;
+    final isOAuth = provider?.isOAuthProvider ?? false;
+    final postFooter = ref.watch(postFooterProvider).valueOrNull ?? "";
     return Scaffold(
-      backgroundColor: colours.primaryDark,
+      backgroundColor: context.colours.primaryDark,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        foregroundColor: Colors.transparent,
+        backgroundColor: context.colours.primaryDark,
         surfaceTintColor: Colors.transparent,
-        systemOverlayStyle: SystemUiOverlayStyle(
-          statusBarColor: colours.secondaryDark,
-          systemNavigationBarColor: colours.secondaryDark,
-          statusBarIconBrightness: Brightness.light,
-          systemNavigationBarIconBrightness: Brightness.light,
-        ),
         leading: getBackButton(context, () => Navigator.of(context).canPop() ? Navigator.pop(context) : null),
-        centerTitle: true,
         title: Text(
-          t.settings.toUpperCase(),
-          style: TextStyle(color: colours.primaryLight, fontWeight: FontWeight.bold),
+          context.t.settings,
+          style: TextStyle(color: context.colours.primaryLight, fontSize: textXL, fontWeight: FontWeight.bold),
         ),
+        centerTitle: true,
       ),
-      body: BetterOrientationBuilder(
-        builder: (context, orientation) => ShaderMask(
-          shaderCallback: (Rect rect) {
-            return LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [atTop ? Colors.transparent : Colors.black, Colors.transparent, Colors.transparent, Colors.transparent],
-              stops: [0.0, 0.1, 0.9, 1.0],
-            ).createShader(rect);
-          },
-          blendMode: BlendMode.dstOut,
-          child: SingleChildScrollView(
-            key: Key('settings'),
-            scrollDirection: orientation == Orientation.portrait ? Axis.vertical : Axis.horizontal,
-            controller: _controller,
-            child: Container(
-              width: orientation == Orientation.portrait
-                  ? null
-                  : MediaQuery.of(context).size.width -
-                        (MediaQuery.of(context).systemGestureInsets.right == 48 || MediaQuery.of(context).systemGestureInsets.left == 48
-                            ? MediaQuery.of(context).systemGestureInsets.right + MediaQuery.of(context).systemGestureInsets.left
-                            : 0),
-              padding: EdgeInsets.only(left: spaceMD + spaceSM, right: spaceMD + spaceSM),
-              child: Flex(
-                direction: orientation == Orientation.portrait ? Axis.vertical : Axis.horizontal,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisAlignment: MainAxisAlignment.start,
-                children: <Widget>[
-                  (orientation == Orientation.portrait
-                      ? (List<Widget> children) =>
-                            Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.start, children: children)
-                      : (List<Widget> children) => Expanded(
-                          child: ShaderMask(
-                            shaderCallback: (Rect rect) {
-                              return LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [Colors.transparent, Colors.transparent, Colors.transparent, Colors.black],
-                                stops: [0, 0.05, 0.95, 1.0],
-                              ).createShader(rect);
-                            },
-                            blendMode: BlendMode.dstOut,
-                            child: SingleChildScrollView(
-                              controller: _landscapeScrollControllerLeft,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                mainAxisAlignment: MainAxisAlignment.start,
-                                children: children,
-                              ),
-                            ),
-                          ),
-                        ))([
-                    SizedBox(height: spaceXXS),
-                    SyncClientModeToggle(),
-                    ProviderBuilder<(String, String)?>(
-                      provider: gitDirPathProvider,
-                      builder: (context, gitDirPathAsync) => gitDirPathAsync.valueOrNull == null
-                          ? SizedBox.shrink()
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              mainAxisSize: MainAxisSize.max,
-                              children: [
-                                SizedBox(height: spaceMD + spaceSM),
-                                Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: spaceMD),
-                                  child: Text(
-                                    t.signedCommitsLabel.toUpperCase(),
-                                    style: TextStyle(color: colours.primaryLight, fontSize: textMD, fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                                Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: spaceMD),
-                                  child: Text(
-                                    t.signedCommitsDescription,
-                                    style: TextStyle(color: colours.secondaryLight, fontSize: textSM, fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                                SizedBox(height: spaceSM),
-                                FutureBuilder(
-                                  future: uiSettingsManager.getStringNullable(StorageKey.setman_gitCommitSigningKey),
-                                  builder: (context, gitCommitSigningKeySnapshot) => Container(
-                                    width: double.infinity,
-                                    decoration: BoxDecoration(color: colours.tertiaryDark, borderRadius: BorderRadius.all(cornerRadiusMD)),
-                                    child: FutureBuilder(
-                                      future: uiSettingsManager.getGitProvider(),
-                                      builder: (context, snapshot) => Column(
-                                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                                        children: [
-                                          snapshot.data == GitProvider.SSH && gitCommitSigningKeySnapshot.data == ""
-                                              ? SizedBox.shrink()
-                                              : Row(
-                                                  children: [
-                                                    Expanded(
-                                                      child: TextButton.icon(
-                                                        onPressed: () async {
-                                                          await ImportPrivKeyDialog.showDialog(context, ((String, String) sshCredentials) async {
-                                                            await uiSettingsManager.setStringNullable(
-                                                              StorageKey.setman_gitCommitSigningKey,
-                                                              sshCredentials.$2,
-                                                            );
-                                                            await uiSettingsManager.setStringNullable(
-                                                              StorageKey.setman_gitCommitSigningPassphrase,
-                                                              sshCredentials.$1,
-                                                            );
-                                                            if (mounted) setState(() {});
-                                                          });
-                                                        },
-                                                        style: ButtonStyle(
-                                                          alignment: Alignment.centerLeft,
-                                                          backgroundColor: WidgetStatePropertyAll(colours.tertiaryDark),
-                                                          padding: WidgetStatePropertyAll(
-                                                            EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceSM),
-                                                          ),
-                                                          shape: WidgetStatePropertyAll(
-                                                            RoundedRectangleBorder(
-                                                              borderRadius: BorderRadius.all(cornerRadiusMD),
-                                                              side: BorderSide.none,
-                                                            ),
-                                                          ),
-                                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                                          minimumSize: WidgetStatePropertyAll(Size.zero),
-                                                        ),
-                                                        icon: FaIcon(
-                                                          FontAwesomeIcons.key,
-                                                          color: gitCommitSigningKeySnapshot.data?.isNotEmpty == true
-                                                              ? colours.primaryPositive
-                                                              : colours.primaryLight,
-                                                        ),
-                                                        label: Padding(
-                                                          padding: EdgeInsets.only(left: spaceXS),
-                                                          child: Text(
-                                                            (gitCommitSigningKeySnapshot.data?.isNotEmpty == true
-                                                                    ? t.commitKeyImported
-                                                                    : t.importCommitKey)
-                                                                .toUpperCase(),
-                                                            style: TextStyle(
-                                                              color: gitCommitSigningKeySnapshot.data?.isNotEmpty == true
-                                                                  ? colours.primaryPositive
-                                                                  : colours.primaryLight,
-                                                              fontSize: textMD,
-                                                              fontWeight: FontWeight.bold,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    gitCommitSigningKeySnapshot.data?.isNotEmpty == true
-                                                        ? IconButton(
-                                                            padding: EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceSM),
-                                                            style: ButtonStyle(
-                                                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                                              shape: WidgetStatePropertyAll(
-                                                                RoundedRectangleBorder(
-                                                                  borderRadius: BorderRadius.all(cornerRadiusMD),
-                                                                  side: BorderSide.none,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            constraints: BoxConstraints(),
-                                                            onPressed: () async {
-                                                              await uiSettingsManager.setStringNullable(
-                                                                StorageKey.setman_gitCommitSigningPassphrase,
-                                                                null,
-                                                              );
-                                                              await uiSettingsManager.setStringNullable(StorageKey.setman_gitCommitSigningKey, null);
-                                                              if (mounted) setState(() {});
-                                                            },
-                                                            icon: FaIcon(FontAwesomeIcons.trash, color: colours.tertiaryNegative, size: textMD),
-                                                          )
-                                                        : SizedBox.shrink(),
-                                                  ],
-                                                ),
-                                          snapshot.data == GitProvider.SSH &&
-                                                  (gitCommitSigningKeySnapshot.data == null || gitCommitSigningKeySnapshot.data == "")
-                                              ? TextButton.icon(
-                                                  onPressed: () async {
-                                                    await uiSettingsManager.setStringNullable(
-                                                      StorageKey.setman_gitCommitSigningKey,
-                                                      gitCommitSigningKeySnapshot.data == null ? "" : null,
-                                                    );
-                                                    if (mounted) setState(() {});
-                                                  },
-                                                  style: ButtonStyle(
-                                                    alignment: Alignment.centerLeft,
-                                                    backgroundColor: WidgetStatePropertyAll(colours.tertiaryDark),
-                                                    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceSM)),
-                                                    shape: WidgetStatePropertyAll(
-                                                      RoundedRectangleBorder(borderRadius: BorderRadius.all(cornerRadiusMD), side: BorderSide.none),
-                                                    ),
-                                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                                    minimumSize: WidgetStatePropertyAll(Size.zero),
-                                                  ),
-                                                  iconAlignment: IconAlignment.end,
-                                                  icon: FaIcon(
-                                                    gitCommitSigningKeySnapshot.data != null
-                                                        ? FontAwesomeIcons.solidSquareCheck
-                                                        : FontAwesomeIcons.squareCheck,
-                                                    color: colours.primaryPositive,
-                                                    size: textLG,
-                                                  ),
-                                                  label: SizedBox(
-                                                    width: double.infinity,
-                                                    child: Text(
-                                                      t.useSshKey.toUpperCase(),
-                                                      style: TextStyle(color: colours.primaryLight, fontSize: textMD, fontWeight: FontWeight.bold),
-                                                    ),
-                                                  ),
-                                                )
-                                              : SizedBox.shrink(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                    ),
-                    SizedBox(height: spaceMD),
-                    ItemSetting(
-                      setFn: (value) => ref.read(syncMessageProvider.notifier).set(value),
-                      getFn: () => ref.read(syncMessageProvider.future).catchError((_) => ""),
-                      title: t.syncMessageLabel,
-                      description: t.syncMessageDescription,
-                      hint: defaultSyncMessage,
-                      maxLines: null,
-                      minLines: null,
-                    ),
-                    SizedBox(height: spaceMD),
-                    ItemSetting(
-                      setFn: (value) => uiSettingsManager.setStringNullable(StorageKey.setman_syncMessageTimeFormat, value),
-                      getFn: () => uiSettingsManager.getSyncMessageTimeFormat(),
-                      title: t.syncMessageTimeFormatLabel,
-                      description: t.syncMessageTimeFormatDescription,
-                      hint: defaultSyncMessageTimeFormat,
-                    ),
-                    SizedBox(height: spaceLG),
-                    Showcase(
-                      key: _authorDetailsKey,
-                      description: t.authorDetailsShowcasePrompt,
-                      tooltipBackgroundColor: colours.tertiaryInfo,
-                      textColor: colours.secondaryDark,
-                      targetBorderRadius: BorderRadius.all(cornerRadiusMD),
-                      descTextStyle: TextStyle(fontSize: textMD, fontWeight: FontWeight.w500, color: colours.primaryDark),
-                      targetPadding: EdgeInsets.all(spaceSM),
-                      child: Column(
-                        children: [
-                          ItemSetting(
-                            setFn: (value) => ref.read(authorNameProvider.notifier).set(value.trim()),
-                            getFn: demo ? () async => "" : () => ref.read(authorNameProvider.future).catchError((_) => ""),
-                            title: t.authorNameLabel,
-                            description: t.authorNameDescription,
-                            hint: t.authorName,
-                          ),
-                          SizedBox(height: spaceMD),
-                          ItemSetting(
-                            setFn: (value) => ref.read(authorEmailProvider.notifier).set(value.trim()),
-                            getFn: demo ? () async => "" : () => ref.read(authorEmailProvider.future).catchError((_) => ""),
-                            title: t.authorEmailLabel,
-                            description: t.authorEmailDescription,
-                            hint: t.authorEmail,
-                          ),
-                          SizedBox(height: spaceMD),
-                          ItemSetting(
-                            setFn: (value) => ref.read(postFooterProvider.notifier).set(value),
-                            getFn: () => ref.read(postFooterProvider.future).catchError((_) => ""),
-                            title: t.postFooterLabel,
-                            description: t.postFooterDescription,
-                            hint: defaultPostFooter,
-                            maxLines: null,
-                            minLines: null,
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (orientation == Orientation.landscape) SizedBox(height: spaceLG),
-                  ]),
-
-                  SizedBox(height: spaceLG, width: spaceLG),
-
-                  (orientation == Orientation.portrait
-                      ? (List<Widget> children) =>
-                            Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.start, children: children)
-                      : (List<Widget> children) => Expanded(
-                          child: ShaderMask(
-                            shaderCallback: (Rect rect) {
-                              return LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [Colors.transparent, Colors.transparent, Colors.transparent, Colors.black],
-                                stops: [0, 0.05, 0.95, 1.0],
-                              ).createShader(rect);
-                            },
-                            blendMode: BlendMode.dstOut,
-                            child: SingleChildScrollView(
-                              controller: _landscapeScrollControllerRight,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                mainAxisAlignment: MainAxisAlignment.start,
-                                children: children,
-                              ),
-                            ),
-                          ),
-                        ))([
-                    ...ref.watch(gitDirPathProvider).valueOrNull == null
-                        ? []
-                        : [
-                            TextButton(
-                              onPressed: () async {
-                                unstaging = true;
-                                if (mounted) setState(() {});
-                                await runGitOperation(LogType.UntrackAll, (event) => event);
-                                unstaging = false;
-                                ignoreChanged = false;
-                                _pulseController.stop();
-                                if (mounted) setState(() {});
-                              },
-                              style: ButtonStyle(
-                                alignment: Alignment.center,
-                                backgroundColor: WidgetStatePropertyAll(colours.tertiaryDark),
-                                padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceMD)),
-                                animationDuration: duration,
-                                shape: WidgetStatePropertyAll(
-                                  RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.all(cornerRadiusMD),
-                                    side: ignoreChanged || unstaging
-                                        ? (_borderVisible
-                                              ? BorderSide(color: colours.secondaryLight, width: spaceXXXS)
-                                              : BorderSide(color: colours.secondaryLight.withAlpha(150), width: spaceXXXS - 2))
-                                        : BorderSide.none,
-                                  ),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  SizedBox(
-                                    height: textMD,
-                                    width: textMD,
-                                    child: CircularProgressIndicator(color: !unstaging ? Colors.transparent : colours.primaryLight),
-                                  ),
-                                  SizedBox(width: spaceSM),
-                                  Padding(
-                                    padding: EdgeInsets.only(left: spaceXS),
-                                    child: Text(
-                                      t.untrackAll.toUpperCase(),
-                                      style: TextStyle(color: colours.primaryLight, fontSize: textMD, fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                                  SizedBox(width: textMD + spaceSM),
-                                ],
-                              ),
-                            ),
-                            SizedBox(height: spaceMD),
-                            ItemSetting(
-                              setFn: writeGitignore,
-                              getFn: demo ? () async => "" : () => readGitignore,
-                              title: t.gitIgnore,
-                              description: t.gitIgnoreDescription,
-                              hint: t.gitIgnoreHint,
-                              maxLines: -1,
-                              minLines: -1,
-                              isTextArea: true,
-                            ),
-                            SizedBox(height: spaceMD),
-                            ItemSetting(
-                              setFn: writeGitInfoExclude,
-                              getFn: demo ? () async => "" : () => readGitInfoExclude,
-                              title: t.gitInfoExclude,
-                              description: t.gitInfoExcludeDescription,
-                              hint: t.gitInfoExcludeHint,
-                              maxLines: -1,
-                              minLines: -1,
-                              isTextArea: true,
-                            ),
-                            SizedBox(height: spaceSM),
-                            FutureBuilder(
-                              future: getDisableSsl,
-                              builder: (context, snapshot) => TextButton.icon(
-                                onPressed: () async {
-                                  await runGitOperation(LogType.SetDisableSsl, (event) => event, {"disable": !(snapshot.data ?? false)});
-                                  getDisableSsl = runGitOperation<bool>(LogType.GetDisableSsl, (event) => event?["result"] ?? false);
-                                  if (mounted) setState(() {});
-                                },
-                                style: ButtonStyle(
-                                  shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.all(cornerRadiusMD))),
-                                ),
-                                label: SizedBox(
-                                  width: double.infinity,
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        t.disableSsl.toUpperCase(),
-                                        style: TextStyle(color: colours.primaryLight, fontSize: textMD, fontWeight: FontWeight.bold),
-                                      ),
-                                      Text(
-                                        t.disableSslDescription,
-                                        style: TextStyle(color: colours.secondaryLight, fontSize: textSM, fontWeight: FontWeight.bold),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                iconAlignment: IconAlignment.end,
-                                icon: FaIcon(
-                                  snapshot.data == true ? FontAwesomeIcons.solidSquareCheck : FontAwesomeIcons.squareCheck,
-                                  color: colours.primaryPositive,
-                                  size: textLG,
-                                ),
-                              ),
-                            ),
-                            SizedBox(height: spaceSM),
-                            FutureBuilder(
-                              future: uiSettingsManager.getBool(StorageKey.setman_optimisedSyncExperimental),
-                              builder: (context, optimisedSyncSnapshot) => TextButton.icon(
-                                onPressed: () async {
-                                  await uiSettingsManager.setBool(
-                                    StorageKey.setman_optimisedSyncExperimental,
-                                    !(optimisedSyncSnapshot.data ?? false),
-                                  );
-                                  if (mounted) setState(() {});
-                                },
-                                style: ButtonStyle(
-                                  shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.all(cornerRadiusMD))),
-                                ),
-                                label: SizedBox(
-                                  width: double.infinity,
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        "${t.optimisedSync.toUpperCase()} (${t.experimental.toLowerCase()})".toUpperCase(),
-                                        style: TextStyle(color: colours.primaryLight, fontSize: textMD, fontWeight: FontWeight.bold),
-                                      ),
-                                      Text(
-                                        t.optimisedSyncDescription,
-                                        style: TextStyle(color: colours.secondaryLight, fontSize: textSM, fontWeight: FontWeight.bold),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                iconAlignment: IconAlignment.end,
-                                icon: FaIcon(
-                                  optimisedSyncSnapshot.data == true ? FontAwesomeIcons.solidSquareCheck : FontAwesomeIcons.squareCheck,
-                                  color: colours.primaryPositive,
-                                  size: textLG,
-                                ),
-                              ),
-                            ),
-                          ],
-                    SizedBox(height: spaceMD),
-                    ButtonSetting(
-                      text: t.moreOptions,
-                      icon: FontAwesomeIcons.ellipsisVertical,
-                      onPressed: () async {
-                        widget.openGlobalSettings?.call();
-                      },
-                    ),
-                    SizedBox(height: spaceLG),
-                  ]),
-                ],
-              ),
+      body: ListView(
+        key: Key('settings'),
+        padding: EdgeInsets.only(left: spaceMD, right: spaceMD, bottom: spaceXL),
+        children: [
+          SizedBox(height: spaceMD),
+          SyncClientModeToggle(),
+          if (gitDirPath != null) ...[
+            UiSectionLabel(context.t.connectionSection),
+            FutureBuilder(
+              future: getDisableSsl,
+              builder: (context, snapshot) {
+                final disabled = snapshot.data ?? false;
+                return UiSettingsRow(
+                  icon: FontAwesomeIcons.lock,
+                  title: context.t.disableSsl,
+                  subtitle: context.t.disableSslDescription,
+                  iconColour: disabled ? context.colours.tertiaryWarning : null,
+                  onTap: () => _setDisableSsl(!disabled),
+                  trailing: UiSettingsSwitch(value: disabled, onChanged: _setDisableSsl),
+                );
+              },
             ),
-          ),
-        ),
+          ],
+          UiSectionLabel(context.t.commitSectionTitle),
+          _authorRow(context, authorName, authorEmail),
+          _syncMessageRow(context, syncMessage),
+          _commitSigningRow(context),
+          if (isOAuth) ...[UiSectionLabel(context.t.oauthFeaturesSection), _postFooterRow(context, postFooter)],
+          if (gitDirPath != null) ...[
+            UiSectionLabel(context.t.filesSection),
+            UiSettingsRow(
+              icon: FontAwesomeIcons.eyeSlash,
+              title: context.t.gitIgnoreExcludeTitle,
+              subtitle: _ignorePatternSubtitle(context),
+              onTap: _openIgnoreFilesSheet,
+            ),
+            UiSettingsRow(
+              icon: FontAwesomeIcons.linkSlash,
+              title: context.t.untrackAll,
+              subtitle: context.t.untrackAllDescription,
+              iconColour: context.colours.tertiaryWarning,
+              onTap: unstaging ? null : _confirmUntrackAll,
+              trailing: unstaging
+                  ? SizedBox(
+                      height: textMD,
+                      width: textMD,
+                      child: CircularProgressIndicator(color: context.colours.primaryLight),
+                    )
+                  : null,
+            ),
+          ],
+          SizedBox(height: spaceXL),
+        ],
       ),
     );
   }
@@ -603,16 +319,12 @@ class _SettingsMain extends ConsumerState<SettingsMain> with WidgetsBindingObser
 Route<String?> createSettingsMainRoute(BuildContext context, Object? args) {
   final argsMap = (args as Map).cast<String, dynamic>();
 
-  return PageRouteBuilder(
+  return PageRouteBuilder<String?>(
     settings: const RouteSettings(name: settings_main),
-    pageBuilder: (context, animation, secondaryAnimation) => ShowCaseWidget(
-      builder: (context) => SettingsMain(
-        showcaseAuthorDetails: argsMap["showcaseAuthorDetails"] == true,
-        openGlobalSettings: argsMap["openGlobalSettings"] as VoidCallback?,
-      ),
-    ),
+    pageBuilder: (context, animation, secondaryAnimation) =>
+        ShowCaseWidget(builder: (context) => SettingsMain(showcaseAuthorDetails: argsMap["showcaseAuthorDetails"] == true)),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      const begin = Offset(0.0, 1.0);
+      const begin = Offset(1.0, 0.0);
       const end = Offset.zero;
       const curve = Curves.ease;
 

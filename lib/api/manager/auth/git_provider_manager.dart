@@ -1,9 +1,6 @@
-import 'dart:io';
-
 import 'package:GitSync/api/helper.dart';
 import 'package:GitSync/api/manager/auth/github_app_manager.dart';
 import 'package:GitSync/constant/strings.dart';
-import 'package:GitSync/global.dart';
 import 'package:GitSync/type/issue.dart';
 import 'package:GitSync/type/issue_detail.dart';
 import 'package:GitSync/type/issue_template.dart';
@@ -13,35 +10,20 @@ import 'package:GitSync/type/action_run.dart';
 import 'package:GitSync/type/release.dart';
 import 'package:GitSync/type/showcase_feature.dart';
 import 'package:GitSync/type/tag.dart';
+import 'package:GitSync/ui/component/provider_icons.dart';
 import 'package:flutter/widgets.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:GitSync/api/manager/auth/gitlab_manager.dart';
 import 'package:oauth2_client/github_oauth2_client.dart';
 import 'package:oauth2_client/oauth2_client.dart';
 import '../../manager/auth/codeberg_manager.dart';
 import '../../manager/auth/gitea_manager.dart';
 import '../../manager/auth/github_manager.dart';
-import '../../../constant/dimens.dart';
-import '../../../constant/icons.dart';
 import '../../../type/git_provider.dart';
 
 class GitProviderManager {
   // ignore: non_constant_identifier_names
-  static Map<GitProvider, Widget> get GitProviderIconsMap => {
-    GitProvider.CODEBERG: Platform.isIOS
-        ? FaIcon(FontAwesomeIcons.gitAlt, size: textLG, color: colours.primaryLight)
-        : FaIcon(codeberg_logo, size: textMD, color: colours.codebergBlue),
-    GitProvider.GITHUB: Platform.isIOS
-        ? FaIcon(FontAwesomeIcons.gitAlt, size: textLG, color: colours.primaryLight)
-        : FaIcon(FontAwesomeIcons.github, size: textMD, color: colours.primaryLight),
-    GitProvider.GITEA: Platform.isIOS
-        ? FaIcon(FontAwesomeIcons.gitAlt, size: textLG, color: colours.primaryLight)
-        : FaIcon(gitea_logo, size: textMD, color: colours.giteaGreen),
-    GitProvider.GITLAB: Platform.isIOS
-        ? FaIcon(FontAwesomeIcons.gitAlt, size: textLG, color: colours.primaryLight)
-        : FaIcon(gitlab_logo, size: textMD, color: colours.gitlabOrange),
-    GitProvider.HTTPS: FaIcon(FontAwesomeIcons.lock, size: textMD, color: colours.primaryLight),
-    GitProvider.SSH: FaIcon(FontAwesomeIcons.terminal, size: textMD, color: colours.primaryLight),
+  static Map<GitProvider, Widget> GitProviderIconsMap(BuildContext context) => {
+    for (final provider in GitProvider.values) provider: gitProviderIcon(context, provider),
   };
 
   static GitProviderManager? getGitProviderManager(GitProvider provider, bool githubAppOauth) {
@@ -55,9 +37,21 @@ class GitProviderManager {
     };
   }
 
+  bool get supportsMostCommentedIssueSort => true;
+  bool get supportsReviewerFilter => true;
+  bool get supportsPrLabelFilter => true;
+  bool get supportsPrAssigneeFilter => true;
+  bool get supportsPrMilestoneFilter => true;
+
   String get clientId => "";
   String? get clientSecret => null;
   List<String>? get scopes => null;
+
+  bool get supportsSshSigningKeyUpload => false;
+
+  Future<void> uploadSshSigningKey(String accessToken, String title, String publicKey) async {
+    throw UnsupportedError("SSH signing key upload is not supported for this provider");
+  }
 
   OAuth2Client get oauthClient => GitHubOAuth2Client(redirectUri: 'gitsync://auth', customUriScheme: 'gitsync');
 
@@ -133,8 +127,9 @@ class GitProviderManager {
     String? milestoneFilter,
     String? projectFilter,
     Function(List<Issue>) updateCallback,
-    Function(Function()?) nextPageCallback,
-  ) async {}
+    Function(Function()?) nextPageCallback, {
+    void Function()? onError,
+  }) async {}
 
   Future<List<Milestone>> getMilestones(String accessToken, String owner, String repo) async {
     return [];
@@ -165,24 +160,27 @@ class GitProviderManager {
     String? reviewerFilter,
     String? milestoneFilter,
     Function(List<PullRequest>) updateCallback,
-    Function(Function()?) nextPageCallback,
-  ) async {}
+    Function(Function()?) nextPageCallback, {
+    void Function()? onError,
+  }) async {}
 
   Future<void> getTags(
     String accessToken,
     String owner,
     String repo,
     Function(List<Tag>) updateCallback,
-    Function(Function()?) nextPageCallback,
-  ) async {}
+    Function(Function()?) nextPageCallback, {
+    void Function()? onError,
+  }) async {}
 
   Future<void> getReleases(
     String accessToken,
     String owner,
     String repo,
     Function(List<Release>) updateCallback,
-    Function(Function()?) nextPageCallback,
-  ) async {}
+    Function(Function()?) nextPageCallback, {
+    void Function()? onError,
+  }) async {}
 
   Future<void> getActionRuns(
     String accessToken,
@@ -190,8 +188,9 @@ class GitProviderManager {
     String repo,
     String state,
     Function(List<ActionRun>) updateCallback,
-    Function(Function()?) nextPageCallback,
-  ) async {}
+    Function(Function()?) nextPageCallback, {
+    void Function()? onError,
+  }) async {}
 
   Future<IssueDetail?> getIssueDetail(String accessToken, String owner, String repo, int issueNumber) async {
     return null;

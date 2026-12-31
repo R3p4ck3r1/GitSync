@@ -9,6 +9,7 @@ import 'package:GitSync/api/manager/storage.dart';
 import 'package:GitSync/global.dart';
 import 'package:GitSync/ui/page/unlock_premium.dart';
 import 'package:GitSync/ui/page/code_editor.dart';
+import 'package:GitSync/ui/page/logs_page.dart';
 import 'package:GitSync/ui/page/image_viewer.dart';
 import 'package:collection/collection.dart';
 import 'package:cryptography/cryptography.dart';
@@ -25,7 +26,6 @@ import 'package:fluttertoast/fluttertoast.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:GitSync/api/logger.dart';
 import 'package:GitSync/constant/strings.dart';
-import 'package:GitSync/src/rust/api/git_manager.dart' as GitManagerRs;
 import 'package:ios_document_picker/ios_document_picker.dart';
 import 'package:ios_document_picker/types.dart';
 import 'package:path_provider/path_provider.dart';
@@ -62,8 +62,7 @@ Future<void> initAsync(Future<void> Function() fn) async {
 }
 
 Future<bool> requestStoragePerm([bool request = true]) async {
-  Future<void> gitManagerInit() async =>
-      await GitManagerRs.init(homepath: Platform.isAndroid ? (await getApplicationDocumentsDirectory()).path : null);
+  Future<void> gitManagerInit() async => await GitManager.initializeLibgit2();
 
   if (Platform.isIOS) {
     await gitManagerInit();
@@ -90,14 +89,16 @@ Future<bool> requestStoragePerm([bool request = true]) async {
 
 Widget getBackButton(BuildContext context, Function() onPressed) => IconButton(
   onPressed: onPressed,
-  icon: FaIcon(FontAwesomeIcons.arrowLeft, color: colours.primaryLight, size: textLG, semanticLabel: t.backLabel),
+  icon: FaIcon(FontAwesomeIcons.arrowLeft, color: context.colours.primaryLight, size: textLG, semanticLabel: context.t.backLabel),
 );
 
 Widget getOpenInBrowserButton(String? url) => url == null
     ? const SizedBox.shrink()
     : IconButton(
         onPressed: () => launchUrl(Uri.parse(url)),
-        icon: FaIcon(FontAwesomeIcons.arrowUpRightFromSquare, color: colours.primaryLight, size: textMD, semanticLabel: t.launchInBrowser),
+        icon: Builder(
+          builder: (context) => FaIcon(FontAwesomeIcons.arrowUpRightFromSquare, color: context.colours.primaryLight, size: textMD, semanticLabel: context.t.launchInBrowser),
+        ),
       );
 
 void debounce(String index, int milliseconds, VoidCallback callback) {
@@ -122,6 +123,7 @@ String formatBytes(int? bytes, [int precision = 2]) {
 }
 
 Future<void> openLogViewer(BuildContext context, {List<(String, String)>? deviceInfoEntries}) async {
+  final t = context.t;
   final Directory dir = await getTemporaryDirectory();
   final logsDir = Directory("${dir.path}/logs");
 
@@ -142,8 +144,17 @@ Future<void> openLogViewer(BuildContext context, {List<(String, String)>? device
     return;
   }
 
+  var entries = deviceInfoEntries;
+  if (entries == null) {
+    try {
+      entries = await Logger.generateDeviceInfoEntries();
+    } catch (_) {
+      entries = const <(String, String)>[];
+    }
+  }
+
   await Navigator.of(context).push(
-    createCodeEditorRoute(
+    createLogsPageRoute(
       logFiles
           .map((logFile) => logFile.path)
           .sorted(
@@ -151,8 +162,7 @@ Future<void> openLogViewer(BuildContext context, {List<(String, String)>? device
                 (int.tryParse(b.split("log_").last.replaceAll(".log", "")) ?? 0) - (int.tryParse(a.split("log_").last.replaceAll(".log", "")) ?? 0),
           )
           .toList(),
-      type: EditorType.LOGS,
-      deviceInfoEntries: deviceInfoEntries,
+      deviceInfoEntries: entries,
     ),
   );
 }
@@ -293,7 +303,7 @@ TextSelectionToolbar globalContextMenuBuilder(BuildContext context, EditableText
   toolbarBuilder: (context, child) => Material(
     borderRadius: const BorderRadius.all(cornerRadiusMax),
     clipBehavior: Clip.antiAlias,
-    color: colours.primaryDark,
+    color: context.colours.primaryDark,
     elevation: 1.0,
     type: MaterialType.card,
     child: child,
@@ -305,7 +315,7 @@ TextSelectionToolbar globalContextMenuBuilder(BuildContext context, EditableText
       onPressed: indexedButtonItem.$2.onPressed,
       child: Text(
         AdaptiveTextSelectionToolbar.getButtonLabel(context, indexedButtonItem.$2),
-        style: TextStyle(fontSize: textMD, color: colours.primaryLight, fontWeight: FontWeight.w500),
+        style: TextStyle(fontSize: textMD, color: context.colours.primaryLight, fontWeight: FontWeight.w500),
       ),
     );
   }).toList(),
@@ -408,6 +418,7 @@ Future<void> _performRemoteRepoCreation(
   (GitProvider, String, String, bool) oAuthInfo,
   String? dirPath,
 ) async {
+  final t = context.t;
   Fluttertoast.showToast(msg: t.creatingRemoteRepo);
 
   final manager = GitProviderManager.getGitProviderManager(oAuthInfo.$1, oAuthInfo.$4);
@@ -487,15 +498,12 @@ Future<void> setGitDirPathGetSubmodules(BuildContext context, String dir, Widget
     final currentDirPath = await uiSettingsManager.getString(StorageKey.setman_gitDirPath);
     final currentAuthorName = await uiSettingsManager.getAuthorName();
     final currentAuthorEmail = await uiSettingsManager.getAuthorEmail();
-    final currentAuthUsername = await uiSettingsManager.getString(StorageKey.setman_gitAuthUsername);
-    final currentAuthToken = await uiSettingsManager.getString(StorageKey.setman_gitAuthToken);
-    final currentGitSshKey = await uiSettingsManager.getString(StorageKey.setman_gitSshKey);
-    final currentSshPassphrase = await uiSettingsManager.getString(StorageKey.setman_gitSshPassphrase);
     final currentGitCommitSigningPassphrase = await uiSettingsManager.getStringNullable(StorageKey.setman_gitCommitSigningPassphrase);
     final currentGitCommitSigningKey = await uiSettingsManager.getStringNullable(StorageKey.setman_gitCommitSigningKey);
     final currentRemote = await uiSettingsManager.getRemote();
+    final currentRemoteAuthProfiles = await uiSettingsManager.getRemoteAuthProfiles();
+    final currentActiveAuthProfileId = await uiSettingsManager.getActiveAuthProfileId();
     final currentSyncMessageEnabled = await uiSettingsManager.getBool(StorageKey.setman_syncMessageEnabled);
-    final currentGitProvider = await uiSettingsManager.getStringNullable(StorageKey.setman_gitProvider);
     final currentLastSyncMethod = await uiSettingsManager.getString(StorageKey.setman_lastSyncMethod);
 
     for (var path in submodulePaths) {
@@ -519,11 +527,11 @@ Future<void> setGitDirPathGetSubmodules(BuildContext context, String dir, Widget
       await tempSettingsManager.setStringNullable(StorageKey.setman_syncMessageTimeFormat, currentSyncMessageTimeFormat);
       await tempSettingsManager.setStringNullable(StorageKey.setman_remote, currentRemote);
       await tempSettingsManager.setBool(StorageKey.setman_syncMessageEnabled, currentSyncMessageEnabled);
-      await tempSettingsManager.setStringNullable(StorageKey.setman_gitProvider, currentGitProvider);
-      await tempSettingsManager.setString(StorageKey.setman_gitAuthUsername, currentAuthUsername);
-      await tempSettingsManager.setString(StorageKey.setman_gitAuthToken, currentAuthToken);
-      await tempSettingsManager.setString(StorageKey.setman_gitSshKey, currentGitSshKey);
-      await tempSettingsManager.setString(StorageKey.setman_gitSshPassphrase, currentSshPassphrase);
+      final submoduleAuthProfiles = {...currentRemoteAuthProfiles};
+      if (currentActiveAuthProfileId != null && submoduleAuthProfiles[currentRemote] == null) {
+        submoduleAuthProfiles[currentRemote] = currentActiveAuthProfileId;
+      }
+      await tempSettingsManager.setRemoteAuthProfiles(submoduleAuthProfiles);
       await tempSettingsManager.setStringNullable(StorageKey.setman_gitCommitSigningPassphrase, currentGitCommitSigningPassphrase);
       await tempSettingsManager.setStringNullable(StorageKey.setman_gitCommitSigningKey, currentGitCommitSigningKey);
       await tempSettingsManager.setString(StorageKey.setman_lastSyncMethod, currentLastSyncMethod);

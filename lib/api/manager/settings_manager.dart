@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:GitSync/api/helper.dart';
+import 'package:GitSync/api/manager/auth/auth_profile_store.dart';
+import 'package:GitSync/type/auth_profile.dart';
 import 'package:GitSync/api/manager/auth/codeberg_manager.dart';
 import 'package:GitSync/api/manager/auth/gitea_manager.dart';
 import 'package:GitSync/api/manager/auth/github_app_manager.dart';
@@ -73,7 +76,7 @@ class SettingsManager extends Storage {
   Future<void> clearAll() async {
     final all = await storage.readAll();
     for (var entry in all.entries) {
-      if (entry.key.startsWith(keyNamespace)) {
+      if (entry.key.startsWith("$keyNamespace::")) {
         await storage.delete(key: entry.key);
       }
     }
@@ -84,7 +87,7 @@ class SettingsManager extends Storage {
     final all = await storage.readAll();
 
     for (var entry in all.entries) {
-      if (entry.key.startsWith(keyNamespace)) {
+      if (entry.key.startsWith("$keyNamespace::")) {
         final suffix = entry.key.substring(keyNamespace.length + 2);
         final newKey = "$newNamespace::$suffix";
         await storage.write(key: newKey, value: entry.value);
@@ -127,33 +130,103 @@ class SettingsManager extends Storage {
     });
   }
 
-  Future<GitProvider> getGitProvider() async {
-    final gitProviderName = await getStringNullable(StorageKey.setman_gitProvider);
-    return GitProvider.values.firstWhere((p) => p.name == gitProviderName, orElse: () => GitProvider.GITHUB);
+  Future<Map<String, String>> getRemoteAuthProfiles() async {
+    final raw = await getString(StorageKey.setman_remoteAuthProfiles);
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return {for (final entry in decoded.entries) '${entry.key}': '${entry.value}'};
+      }
+    } catch (_) {}
+    return {};
   }
 
-  Future<void> setGitHttpAuthCredentials(String username, String email, String accessToken) async {
-    await setStringNullable(StorageKey.setman_authorName, username.trim());
-    await setStringNullable(StorageKey.setman_authorEmail, email.trim());
-    await setString(StorageKey.setman_gitAuthUsername, username.trim());
-    await setString(StorageKey.setman_gitAuthToken, accessToken.trim());
+  Future<void> setRemoteAuthProfiles(Map<String, String> map) async {
+    await setString(StorageKey.setman_remoteAuthProfiles, jsonEncode(map));
+  }
+
+  Future<String?> getActiveAuthProfileId() async {
+    final map = await getRemoteAuthProfiles();
+    if (map.isEmpty) return null;
+    final remote = await getRemote();
+    return map[remote] ?? map['*'];
+  }
+
+  Future<AuthProfile?> getActiveAuthProfile() async {
+    final id = await getActiveAuthProfileId();
+    if (id == null) return null;
+    return AuthProfileStore.findById(id);
+  }
+
+  Future<void> renameRemoteAuthProfile(String oldName, String newName) async {
+    final map = await getRemoteAuthProfiles();
+    final id = map.remove(oldName);
+    if (id == null) return;
+    map[newName] = id;
+    await setRemoteAuthProfiles(map);
+  }
+
+  Future<void> removeRemoteAuthProfile(String name) async {
+    final map = await getRemoteAuthProfiles();
+    if (map.remove(name) == null) return;
+    await setRemoteAuthProfiles(map);
+  }
+
+  Future<({GitProvider provider, bool scopedOauth, String username, String token, String sshKey, String sshPassphrase})> readLegacyAuthCredentials() async {
+    final gitProviderName = await super.getStringNullable(StorageKey.setman_gitProvider);
+    return (
+      provider: GitProvider.values.firstWhere((p) => p.name == gitProviderName, orElse: () => GitProvider.GITHUB),
+      scopedOauth: await super.getBool(StorageKey.setman_githubScopedOauth),
+      username: await getString(StorageKey.setman_gitAuthUsername),
+      token: await getString(StorageKey.setman_gitAuthToken),
+      sshKey: await getString(StorageKey.setman_gitSshKey),
+      sshPassphrase: await getString(StorageKey.setman_gitSshPassphrase),
+    );
+  }
+
+  Future<void> clearLegacyAuthCredentials() async {
+    await setString(StorageKey.setman_gitAuthUsername, '');
+    await setString(StorageKey.setman_gitAuthToken, '');
+    await setString(StorageKey.setman_gitSshKey, '');
+    await setString(StorageKey.setman_gitSshPassphrase, '');
+    await setBool(StorageKey.setman_githubScopedOauth, false);
+    await setStringNullable(StorageKey.setman_gitProvider, null);
+  }
+
+  @override
+  Future<String?> getStringNullable(StorageKey<String?> key, [bool defaulting = false]) async {
+    if (key == StorageKey.setman_gitProvider) {
+      return (await getActiveAuthProfile())?.provider.name;
+    }
+    return super.getStringNullable(key, defaulting);
+  }
+
+  @override
+  Future<bool> getBool(StorageKey<bool> key, [bool defaulting = false]) async {
+    if (key == StorageKey.setman_githubScopedOauth) {
+      return (await getActiveAuthProfile())?.scopedOauth ?? false;
+    }
+    return super.getBool(key, defaulting);
+  }
+
+  Future<GitProvider> getGitProvider() async {
+    return (await getActiveAuthProfile())?.provider ?? GitProvider.GITHUB;
   }
 
   Future<(String, String)> getGitHttpAuthCredentials() async {
-    final username = await getString(StorageKey.setman_gitAuthUsername);
-    final token = await getString(StorageKey.setman_gitAuthToken);
-
+    final profile = await getActiveAuthProfile();
+    if (profile == null || profile.provider == GitProvider.SSH) return ('', '');
+    var currentProfile = profile;
     Future<void> setAccessRefreshToken(String accessToken, DateTime? expirationDate, String refreshToken) async {
-      await setString(StorageKey.setman_gitAuthToken, buildAccessRefreshToken(accessToken, expirationDate, refreshToken));
+      currentProfile = currentProfile.copyWith(token: buildAccessRefreshToken(accessToken, expirationDate, refreshToken));
+      await AuthProfileStore.saveProfile(currentProfile);
     }
 
+    final token = currentProfile.token;
     String? oauthToken;
-
-    bool githubAppOauth = await getBool(StorageKey.setman_githubScopedOauth);
-
-    switch (await getGitProvider()) {
+    switch (currentProfile.provider) {
       case GitProvider.GITHUB:
-        oauthToken = githubAppOauth
+        oauthToken = currentProfile.scopedOauth
             ? await GithubAppManager().getToken(token, setAccessRefreshToken)
             : await GithubManager().getToken(token, setAccessRefreshToken);
       case GitProvider.GITEA:
@@ -165,17 +238,14 @@ class SettingsManager extends Storage {
       default:
         oauthToken = null;
     }
-
-    return (username, oauthToken ?? token);
+    return (currentProfile.username, oauthToken ?? token);
   }
 
-  Future<void> setGitSshAuthCredentials(String passphrase, String sshKey) async {
-    await setString(StorageKey.setman_gitSshKey, sshKey.trim());
-    await setString(StorageKey.setman_gitSshPassphrase, passphrase);
+  Future<(String, String)> getGitSshAuthCredentials() async {
+    final profile = await getActiveAuthProfile();
+    if (profile == null || profile.provider != GitProvider.SSH) return ('', '');
+    return (profile.sshPassphrase, profile.sshPrivateKey);
   }
-
-  Future<(String, String)> getGitSshAuthCredentials() async =>
-      (await getString(StorageKey.setman_gitSshPassphrase), await getString(StorageKey.setman_gitSshKey));
 
   Future<(String, String)?> getGitCommitSigningCredentials() async {
     final passphrase = await getStringNullable(StorageKey.setman_gitCommitSigningPassphrase);
@@ -183,7 +253,8 @@ class SettingsManager extends Storage {
 
     if (key != null) {
       if (key.isEmpty) {
-        return await getGitSshAuthCredentials();
+        final credentials = await getGitSshAuthCredentials();
+        return credentials.$2.isEmpty ? null : credentials;
       }
       return (passphrase ?? "", key);
     }

@@ -140,9 +140,24 @@ trait WithLine {
         Self: Sized;
 }
 
+const BACKTRACE_MARKER: &str = "\nStack backtrace:\n";
+
+fn append_backtrace(error: git2::Error, line: u32) -> git2::Error {
+    if error.message().contains(BACKTRACE_MARKER) {
+        return error;
+    }
+
+    let backtrace = std::backtrace::Backtrace::force_capture();
+    let message = error.message();
+    git2::Error::from_str(&format!(
+        "{} (at line {}){}\n{}",
+        message, line, BACKTRACE_MARKER, backtrace
+    ))
+}
+
 impl<T> WithLine for Result<T, git2::Error> {
     fn safe_wline(self, line: u32) -> Result<Self, git2::Error> {
-        Ok(self.map_err(|e| git2::Error::from_str(&format!("{} (at line {})", e.message(), line))))
+        Ok(self.map_err(|e| append_backtrace(e, line)))
     }
 }
 
@@ -718,6 +733,10 @@ pub fn init(homepath: Option<String>) {
     ensure_empty_known_hosts();
 }
 
+pub fn set_libgit2_mmap_enabled(enabled: bool) -> Result<(), git2::Error> {
+    unsafe { git2::opts::set_mmap_enabled(enabled) }
+}
+
 fn ensure_empty_known_hosts() {
     let Ok(home) = env::var("HOME") else { return };
     let ssh_dir = PathBuf::from(home).join(".ssh");
@@ -787,6 +806,17 @@ fn set_author(repo: &Repository, author: &(String, String)) {
     let mut config = repo.config().unwrap();
     config.set_str("user.name", &author.0).unwrap();
     config.set_str("user.email", &author.1).unwrap();
+}
+
+fn parse_oid(repo: &Repository, sha: &str) -> Result<git2::Oid, git2::Error> {
+    git2::Oid::from_str_ext(sha, repo.object_format())
+}
+
+fn oid_hex_len(repo: &Repository) -> usize {
+    match repo.object_format() {
+        git2::ObjectFormat::Sha1 => 40,
+        _ => 64,
+    }
 }
 
 fn _log(
@@ -942,7 +972,7 @@ pub async fn clone_repository(
                     if let Ok(branches) = sm_repo.branches(Some(BranchType::Local)) {
                         for branch_result in branches {
                             if let Ok((branch, _)) = branch_result {
-                                let branch_name_opt = branch.name().ok().flatten().map(|s| s.to_string());
+                                let branch_name_opt = branch.name().ok().map(|s| s.to_string());
                                 if let Some(branch_name) = branch_name_opt {
                                     let branch_ref = branch.into_reference();
 
@@ -1010,7 +1040,7 @@ pub async fn clone_repository(
                         if let Ok(branches) = sm_repo.branches(Some(BranchType::Remote)) {
                             for branch_result in branches {
                                 if let Ok((branch, _)) = branch_result {
-                                    let branch_name_opt = branch.name().ok().flatten().map(|s| s.to_string());
+                                    let branch_name_opt = branch.name().ok().map(|s| s.to_string());
                                     if let Some(remote_branch_name) = branch_name_opt {
                                         let branch_ref = branch.into_reference();
 
@@ -1173,7 +1203,7 @@ pub async fn get_file_diff(
     );
 
     let mut diff_opts = DiffOptions::new();
-    diff_opts.pathspec(file_path);
+    let _ = diff_opts.pathspec(file_path);
 
     let mut file_diff = Diff::default();
 
@@ -1548,7 +1578,7 @@ pub async fn get_workdir_file_diff(
     };
 
     let mut diff_opts = DiffOptions::new();
-    diff_opts.pathspec(file_path);
+    let _ = diff_opts.pathspec(file_path);
 
     let staged_lines: Arc<Mutex<Vec<(char, String)>>> = Arc::new(Mutex::new(Vec::new()));
     if let Ok(staged_diff) = repo.diff_tree_to_index(
@@ -1608,7 +1638,7 @@ pub async fn get_workdir_file_diff(
     }
 
     let mut diff_opts2 = DiffOptions::new();
-    diff_opts2.pathspec(file_path);
+    let _ = diff_opts2.pathspec(file_path);
 
     let diff =
         swl!(repo.diff_tree_to_workdir_with_index(head_tree.as_ref(), Some(&mut diff_opts2),))?;
@@ -1741,7 +1771,7 @@ pub async fn stage_file_lines(
     };
 
     let mut diff_opts = DiffOptions::new();
-    diff_opts.pathspec(file_path);
+    let _ = diff_opts.pathspec(file_path);
     let diff =
         swl!(repo.diff_tree_to_workdir_with_index(head_tree.as_ref(), Some(&mut diff_opts),))?;
 
@@ -1817,7 +1847,7 @@ pub async fn stage_file_lines(
             uid: 0,
             gid: 0,
             file_size: staged_content.len() as u32,
-            id: git2::Oid::zero(),
+            id: git2::Oid::ZERO_SHA1,
             flags: 0,
             flags_extended: 0,
             path: file_path_bytes.to_vec(),
@@ -1912,7 +1942,7 @@ pub async fn get_recent_commits(
     let mut tag_map: std::collections::HashMap<git2::Oid, Vec<String>> =
         std::collections::HashMap::new();
     if let Ok(tag_names) = repo.tag_names(None) {
-        for tag_name in tag_names.iter().flatten() {
+        for tag_name in tag_names.iter().filter_map(|name| name.ok()) {
             if let Ok(reference) = repo.find_reference(&format!("refs/tags/{}", tag_name)) {
                 let target_oid = if let Ok(tag_obj) = reference.peel(git2::ObjectType::Commit) {
                     tag_obj.id()
@@ -1952,7 +1982,10 @@ pub async fn get_recent_commits(
             .to_string();
         let reference = format!("{}", oid);
 
-        let (additions, deletions) = cached_diff_stats.get(&reference).copied().unwrap_or((-1, -1));
+        let (additions, deletions) = cached_diff_stats
+            .get(&reference)
+            .copied()
+            .unwrap_or((-1, -1));
 
         let unpulled = unpulled_oids.contains(&oid);
         let unpushed = unpushed_oids.contains(&oid);
@@ -2045,8 +2078,8 @@ fn fast_forward(
         "Fast forward".to_string(),
     );
     let name = match lb.name() {
-        Some(s) => s.to_string(),
-        None => String::from_utf8_lossy(lb.name_bytes()).to_string(),
+        Ok(s) => s.to_string(),
+        Err(_) => String::from_utf8_lossy(lb.name_bytes()).to_string(),
     };
     let msg = format!("Fast-Forward: Setting {} to id: {}", name, rc.id());
 
@@ -2070,6 +2103,54 @@ fn fast_forward(
     Ok(())
 }
 
+fn create_signed_commit(
+    repo: &Repository,
+    author: &Signature<'_>,
+    committer: &Signature<'_>,
+    message: &str,
+    tree: &Tree<'_>,
+    parents: &[&git2::Commit<'_>],
+    commit_signing_credentials: &(String, String),
+    log_callback: &Arc<impl Fn(LogType, String) -> DartFnFuture<()> + Send + Sync + 'static>,
+) -> Result<git2::Oid, git2::Error> {
+    let (ref pass, ref key) = commit_signing_credentials;
+    _log(
+        Arc::clone(&log_callback),
+        LogType::Commit,
+        "Signing commit".to_string(),
+    );
+    let buffer = swl!(repo.commit_create_buffer(
+        author,
+        committer,
+        message,
+        tree,
+        parents,
+    ))?;
+
+    let commit = swl!(std::str::from_utf8(&buffer)
+        .map_err(|_e| { git2::Error::from_str(&"utf8 conversion error".to_string()) }))?;
+
+    let secret_key = swl!(PrivateKey::from_openssh(key.as_bytes())
+        .map_err(|e| git2::Error::from_str(&e.to_string())))?;
+    if !pass.is_empty() {
+        swl!(secret_key
+            .decrypt(pass.as_bytes())
+            .map_err(|e| git2::Error::from_str(&e.to_string())))?;
+    }
+    _log(
+        Arc::clone(&log_callback),
+        LogType::Commit,
+        "Committing".to_string(),
+    );
+    let sig = swl!(swl!(secret_key
+        .sign("git", HashAlg::Sha256, &commit.as_bytes())
+        .map_err(|e| git2::Error::from_str(&e.to_string())))?
+    .to_pem(LineEnding::LF)
+    .map_err(|e| git2::Error::from_str(&e.to_string())))?;
+
+    swl!(repo.commit_signed(commit, &sig, None))
+}
+
 fn commit(
     repo: &Repository,
     update_ref: Option<&str>,
@@ -2080,42 +2161,17 @@ fn commit(
     commit_signing_credentials: Option<(String, String)>,
     log_callback: &Arc<impl Fn(LogType, String) -> DartFnFuture<()> + Send + Sync + 'static>,
 ) -> Result<git2::Oid, git2::Error> {
-    let commit_id = if let Some((ref pass, ref key)) = commit_signing_credentials {
-        _log(
-            Arc::clone(&log_callback),
-            LogType::Commit,
-            "Signing commit".to_string(),
-        );
-        let buffer = swl!(repo.commit_create_buffer(
-            &author_committer,
-            &author_committer,
+    let commit_id = if let Some(ref credentials) = commit_signing_credentials {
+        let commit_id = create_signed_commit(
+            repo,
+            author_committer,
+            author_committer,
             message,
-            &tree,
+            tree,
             parents,
-        ))?;
-
-        let commit = swl!(std::str::from_utf8(&buffer)
-            .map_err(|_e| { git2::Error::from_str(&"utf8 conversion error".to_string()) }))?;
-
-        let secret_key = swl!(PrivateKey::from_openssh(key.as_bytes())
-            .map_err(|e| git2::Error::from_str(&e.to_string())))?;
-        if !pass.is_empty() {
-            swl!(secret_key
-                .decrypt(pass.as_bytes())
-                .map_err(|e| git2::Error::from_str(&e.to_string())))?;
-        }
-        _log(
-            Arc::clone(&log_callback),
-            LogType::Commit,
-            "Committing".to_string(),
-        );
-        let sig = swl!(swl!(secret_key
-            .sign("git", HashAlg::Sha256, &commit.as_bytes())
-            .map_err(|e| git2::Error::from_str(&e.to_string())))?
-        .to_pem(LineEnding::LF)
-        .map_err(|e| git2::Error::from_str(&e.to_string())))?;
-
-        let commit_id = swl!(repo.commit_signed(commit, &sig, None,))?;
+            credentials,
+            log_callback,
+        )?;
 
         if let Ok(mut head) = repo.head() {
             swl!(head.set_target(commit_id, message))?;
@@ -2124,7 +2180,7 @@ fn commit(
                 // On unborn branch, read HEAD's symbolic target to get the intended branch name
                 repo.find_reference("HEAD")
                     .ok()
-                    .and_then(|r| r.symbolic_target().map(|s| s.to_string()))
+                    .and_then(|r| r.symbolic_target().ok().flatten().map(|s| s.to_string()))
                     .and_then(|s| s.strip_prefix("refs/heads/").map(|s| s.to_string()))
                     .unwrap_or_else(|| "main".to_string())
             });
@@ -2155,6 +2211,86 @@ fn commit(
     };
 
     Ok(commit_id.into())
+}
+
+fn read_rebase_meta(repo: &Repository, name: &str) -> Option<String> {
+    for dir in ["rebase-merge", "rebase-apply"] {
+        let path = repo.path().join(dir).join(name);
+        if let Ok(content) = fs::read_to_string(path) {
+            let value = content.trim();
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn read_rebase_onto(repo: &Repository) -> Option<git2::Oid> {
+    read_rebase_meta(repo, "onto").and_then(|value| git2::Oid::from_str(&value).ok())
+}
+
+fn read_rebase_branch_ref(repo: &Repository) -> Option<String> {
+    read_rebase_meta(repo, "head-name")
+}
+
+fn sign_rebased_commits(
+    repo: &Repository,
+    branch_ref_name: &str,
+    onto: git2::Oid,
+    commit_signing_credentials: Option<(String, String)>,
+    log_callback: &Arc<impl Fn(LogType, String) -> DartFnFuture<()> + Send + Sync + 'static>,
+) -> Result<(), git2::Error> {
+    let Some(credentials) = commit_signing_credentials else {
+        return Ok(());
+    };
+    let tip = swl!(swl!(repo.find_reference(branch_ref_name))?.peel_to_commit())?.id();
+    if tip == onto {
+        return Ok(());
+    }
+
+    let mut revwalk = swl!(repo.revwalk())?;
+    swl!(revwalk.push(tip))?;
+    swl!(revwalk.hide(onto))?;
+    swl!(revwalk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::REVERSE))?;
+
+    let mut rewritten: HashMap<git2::Oid, git2::Oid> = HashMap::new();
+    for oid in revwalk {
+        let oid = swl!(oid)?;
+        let old_commit = swl!(repo.find_commit(oid))?;
+        let tree = swl!(old_commit.tree())?;
+        let message = old_commit.message().unwrap_or("");
+        let author = old_commit.author();
+        let committer = old_commit.committer();
+
+        let mut parent_commits = Vec::new();
+        for parent_id in old_commit.parent_ids() {
+            let mapped = rewritten.get(&parent_id).copied().unwrap_or(parent_id);
+            parent_commits.push(swl!(repo.find_commit(mapped))?);
+        }
+        let parent_refs: Vec<&git2::Commit> = parent_commits.iter().collect();
+
+        let new_oid = create_signed_commit(
+            repo,
+            &author,
+            &committer,
+            message,
+            &tree,
+            &parent_refs,
+            &credentials,
+            log_callback,
+        )?;
+        rewritten.insert(oid, new_oid);
+    }
+
+    let new_tip = *rewritten.get(&tip).ok_or_else(|| {
+        git2::Error::from_str("Failed to sign rebased commits")
+    })?;
+
+    let mut branch_ref = swl!(repo.find_reference(branch_ref_name))?;
+    swl!(branch_ref.set_target(new_tip, "Sign rebased commits"))?;
+
+    Ok(())
 }
 
 pub async fn update_submodules(
@@ -2364,7 +2500,7 @@ pub async fn pull_changes(
     let remote_name = repo
         .remotes()
         .ok()
-        .and_then(|r| r.get(0).map(|s| s.to_string()))
+        .and_then(|r| r.get(0).ok().flatten().map(|s| s.to_string()))
         .unwrap_or_else(|| "origin".to_string());
 
     tokio::task::block_in_place(|| {
@@ -2410,7 +2546,7 @@ fn pull_changes_priv(
     let resolved_head = swl!(head.resolve())?;
     let remote_branch = swl!(resolved_head
         .shorthand()
-        .ok_or_else(|| git2::Error::from_str("Could not determine branch name")))?;
+        .map_err(|_| git2::Error::from_str("Could not determine branch name")))?;
 
     let tracking_ref_name = format!("refs/remotes/{}/{}", remote_name, remote_branch);
     let tracking_ref = swl!(repo.find_reference(&tracking_ref_name))?;
@@ -2608,6 +2744,7 @@ pub async fn push_changes(
     remote_name: &String,
     provider: &String,
     credentials: &(String, String),
+    commit_signing_credentials: Option<(String, String)>,
     merge_conflict_callback: impl Fn() -> DartFnFuture<()> + Send + Sync + 'static,
     log: impl Fn(LogType, String) -> DartFnFuture<()> + Send + Sync + 'static,
 ) -> Result<Option<bool>, git2::Error> {
@@ -2631,6 +2768,7 @@ pub async fn push_changes(
         &remote_name,
         &provider,
         &credentials,
+        commit_signing_credentials,
         merge_conflict_callback,
         &log_callback,
     )
@@ -2641,6 +2779,7 @@ fn push_changes_priv(
     remote_name: &String,
     provider: &String,
     credentials: &(String, String),
+    commit_signing_credentials: Option<(String, String)>,
     merge_conflict_callback: impl Fn() -> DartFnFuture<()> + Send + Sync + 'static,
     log_callback: &Arc<impl Fn(LogType, String) -> DartFnFuture<()> + Send + Sync + 'static>,
 ) -> Result<Option<bool>, git2::Error> {
@@ -2700,7 +2839,7 @@ fn push_changes_priv(
         let resolved_head = swl!(head.resolve())?;
         let branch_name = swl!(resolved_head
             .shorthand()
-            .ok_or_else(|| git2::Error::from_str("Could not determine branch name")))?;
+            .map_err(|_| git2::Error::from_str("Could not determine branch name")))?;
 
         format!("refs/heads/{}", branch_name)
     };
@@ -2742,7 +2881,7 @@ fn push_changes_priv(
             }
             let branch_name = swl!(head
                 .shorthand()
-                .ok_or_else(|| git2::Error::from_str("Invalid branch")))?;
+                .map_err(|_| git2::Error::from_str("Invalid branch")))?;
 
             let remote_branch_ref = format!("refs/remotes/{}/{}", remote_name, branch_name);
 
@@ -2755,6 +2894,9 @@ fn push_changes_priv(
             if repo.state() == RepositoryState::Rebase
                 || repo.state() == RepositoryState::RebaseMerge
             {
+                let rebase_branch = read_rebase_branch_ref(repo)
+                    .unwrap_or_else(|| refname.clone());
+                let rebase_onto = read_rebase_onto(repo);
                 let mut rebase = swl!(repo.open_rebase(None))?;
                 while let Some(op) = rebase.next() {
                     let commit_id = swl!(op)?.id();
@@ -2763,6 +2905,15 @@ fn push_changes_priv(
                 }
                 match rebase.finish(None) {
                     Ok(_) => {
+                        if let Some(onto) = rebase_onto {
+                            swl!(sign_rebased_commits(
+                                repo,
+                                &rebase_branch,
+                                onto,
+                                commit_signing_credentials.clone(),
+                                log_callback,
+                            ))?;
+                        }
                         return Ok(Some(true));
                     }
                     Err(e)
@@ -2802,6 +2953,7 @@ fn push_changes_priv(
 
             let remote_branch = swl!(repo.find_reference(&remote_branch_ref))?;
             let annotated_commit = swl!(repo.reference_to_annotated_commit(&remote_branch))?;
+            let rebase_onto = annotated_commit.id();
             let mut rebase =
                 swl!(repo.rebase(None, Some(&annotated_commit), Some(&annotated_commit), None))?;
 
@@ -2842,6 +2994,13 @@ fn push_changes_priv(
             }
 
             swl!(rebase.finish(None))?;
+            swl!(sign_rebased_commits(
+                repo,
+                &refname,
+                rebase_onto,
+                commit_signing_credentials.clone(),
+                log_callback,
+            ))?;
 
             _log(
                 Arc::clone(&log_callback),
@@ -3014,7 +3173,11 @@ pub async fn get_recommended_action(
     if let Ok(mut remote) = repo.find_remote(remote_name) {
         swl!(remote.connect_auth(git2::Direction::Fetch, Some(callbacks), None))?;
         let remote_refs = swl!(remote.list())?;
-        let tracking_ref_name = format!("refs/remotes/{}/{}", remote.name().unwrap(), &branch_name);
+        let tracking_ref_name = format!(
+            "refs/remotes/{}/{}",
+            remote.name().ok().flatten().unwrap_or(remote_name.as_str()),
+            &branch_name
+        );
         let mut found = false;
 
         if let Ok(tracking_ref) = repo.find_reference(&tracking_ref_name) {
@@ -3048,13 +3211,24 @@ pub async fn get_recommended_action(
         remote.disconnect().unwrap();
     }
 
-    if has_local_changes_priv(&repo, &log_callback) {
-        _log(
-            Arc::clone(&log_callback),
-            LogType::RecommendedAction,
-            "Recommending action 2: Staged or uncommitted files exist".to_string(),
-        );
-        return Ok(Some(2));
+    match has_local_changes_priv(&repo, &log_callback) {
+        None => {
+            _log(
+                Arc::clone(&log_callback),
+                LogType::RecommendedAction,
+                "Recommending no action: local changes could not be determined".to_string(),
+            );
+            return Ok(None);
+        }
+        Some(true) => {
+            _log(
+                Arc::clone(&log_callback),
+                LogType::RecommendedAction,
+                "Recommending action 2: Staged or uncommitted files exist".to_string(),
+            );
+            return Ok(Some(2));
+        }
+        Some(false) => {}
     }
 
     if let Ok(head) = repo.head() {
@@ -3121,6 +3295,8 @@ pub async fn commit_changes(
             "Rebase in progress — committing via rebase".to_string(),
         );
 
+        let rebase_branch = read_rebase_branch_ref(&repo);
+        let rebase_onto = read_rebase_onto(&repo);
         let mut rebase = swl!(repo.open_rebase(None))?;
         let sig = swl!(repo
             .signature()
@@ -3149,6 +3325,15 @@ pub async fn commit_changes(
         }
 
         swl!(rebase.finish(None))?;
+        if let (Some(branch_ref), Some(onto)) = (rebase_branch, rebase_onto) {
+            swl!(sign_rebased_commits(
+                &repo,
+                &branch_ref,
+                onto,
+                commit_signing_credentials.clone(),
+                &log_callback,
+            ))?;
+        }
 
         _log(
             Arc::clone(&log_callback),
@@ -3373,7 +3558,7 @@ pub async fn upload_changes(
             &sync_message,
             &tree,
             &parents.iter().collect::<Vec<_>>(),
-            commit_signing_credentials,
+            commit_signing_credentials.clone(),
             &log_callback,
         ))?;
     } else {
@@ -3395,6 +3580,7 @@ pub async fn upload_changes(
         &remote_name,
         &provider,
         &credentials,
+        commit_signing_credentials,
         merge_conflict_callback,
         &log_callback,
     )
@@ -3439,7 +3625,7 @@ pub async fn force_pull(
         let resolved_head = swl!(head.resolve())?;
         let mut branch_name = swl!(resolved_head
             .shorthand()
-            .ok_or_else(|| git2::Error::from_str("Could not determine branch name")))?
+            .map_err(|_| git2::Error::from_str("Could not determine branch name")))?
         .to_string();
 
         let orig_head_path = git_dir.join("ORIG_HEAD");
@@ -3451,7 +3637,7 @@ pub async fn force_pull(
                     ))
                 )?;
             let orig_commit_id = content.trim();
-            let orig_commit = swl!(repo.find_commit(git2::Oid::from_str(orig_commit_id)?))?;
+            let orig_commit = swl!(repo.find_commit(parse_oid(&repo, orig_commit_id)?))?;
             let branches = swl!(repo.branches(None))?;
 
             for branch in branches {
@@ -3460,8 +3646,8 @@ pub async fn force_pull(
 
                 if orig_commit.id() == branch_commit.id() {
                     branch_name = match branch_ref.name() {
-                        Ok(Some(name)) => name.to_string(),
-                        Ok(None) | Err(_) => {
+                        Ok(name) => name.to_string(),
+                        Err(_) => {
                             return Err(git2::Error::from_str("Unable to determine branch name"))
                                 .map_err(|e| {
                                     git2::Error::from_str(&format!(
@@ -3561,7 +3747,7 @@ pub async fn force_push(
         let resolved_head = swl!(head.resolve())?;
         let mut branch_name = swl!(resolved_head
             .shorthand()
-            .ok_or_else(|| git2::Error::from_str("Could not determine branch name")))?
+            .map_err(|_| git2::Error::from_str("Could not determine branch name")))?
         .to_string();
 
         let orig_head_path = git_dir.join("ORIG_HEAD");
@@ -3573,7 +3759,7 @@ pub async fn force_push(
                     ))
                 )?;
             let orig_commit_id = content.trim();
-            let orig_commit = swl!(repo.find_commit(git2::Oid::from_str(orig_commit_id)?))?;
+            let orig_commit = swl!(repo.find_commit(parse_oid(&repo, orig_commit_id)?))?;
             let branches = swl!(repo.branches(None))?;
 
             for branch in branches {
@@ -3582,8 +3768,8 @@ pub async fn force_push(
 
                 if orig_commit.id() == branch_commit.id() {
                     branch_name = match branch_ref.name() {
-                        Ok(Some(name)) => name.to_string(),
-                        Ok(None) | Err(_) => {
+                        Ok(name) => name.to_string(),
+                        Err(_) => {
                             return Err(git2::Error::from_str("Unable to determine branch name"))
                                 .map_err(|e| {
                                     git2::Error::from_str(&format!(
@@ -3739,7 +3925,7 @@ pub async fn upload_and_overwrite(
         let resolved_head = swl!(head.resolve())?;
         let mut branch_name = swl!(resolved_head
             .shorthand()
-            .ok_or_else(|| git2::Error::from_str("Could not determine branch name")))?
+            .map_err(|_| git2::Error::from_str("Could not determine branch name")))?
         .to_string();
 
         let orig_head_path = git_dir.join("ORIG_HEAD");
@@ -3751,7 +3937,7 @@ pub async fn upload_and_overwrite(
                     ))
                 )?;
             let orig_commit_id = content.trim();
-            let orig_commit = swl!(repo.find_commit(git2::Oid::from_str(orig_commit_id)?))?;
+            let orig_commit = swl!(repo.find_commit(parse_oid(&repo, orig_commit_id)?))?;
             let branches = swl!(repo.branches(None))?;
 
             for branch in branches {
@@ -3760,8 +3946,8 @@ pub async fn upload_and_overwrite(
 
                 if orig_commit.id() == branch_commit.id() {
                     branch_name = match branch_ref.name() {
-                        Ok(Some(name)) => name.to_string(),
-                        Ok(None) | Err(_) => {
+                        Ok(name) => name.to_string(),
+                        Err(_) => {
                             return Err(git2::Error::from_str("Unable to determine branch name"))
                                 .map_err(|e| {
                                     git2::Error::from_str(&format!(
@@ -3857,7 +4043,7 @@ pub async fn download_and_overwrite(
         let resolved_head = swl!(head.resolve())?;
         let mut branch_name = swl!(resolved_head
             .shorthand()
-            .ok_or_else(|| git2::Error::from_str("Could not determine branch name")))?
+            .map_err(|_| git2::Error::from_str("Could not determine branch name")))?
         .to_string();
 
         let orig_head_path = git_dir.join("ORIG_HEAD");
@@ -3869,7 +4055,7 @@ pub async fn download_and_overwrite(
                     ))
                 )?;
             let orig_commit_id = content.trim();
-            let orig_commit = swl!(repo.find_commit(git2::Oid::from_str(orig_commit_id)?))?;
+            let orig_commit = swl!(repo.find_commit(parse_oid(&repo, orig_commit_id)?))?;
             let branches = swl!(repo.branches(None))?;
 
             for branch in branches {
@@ -3878,8 +4064,8 @@ pub async fn download_and_overwrite(
 
                 if orig_commit.id() == branch_commit.id() {
                     branch_name = match branch_ref.name() {
-                        Ok(Some(name)) => name.to_string(),
-                        Ok(None) | Err(_) => {
+                        Ok(name) => name.to_string(),
+                        Err(_) => {
                             return Err(git2::Error::from_str("Unable to determine branch name"))
                                 .map_err(|e| {
                                     git2::Error::from_str(&format!(
@@ -3948,7 +4134,7 @@ pub async fn discard_changes(
         if is_tracked {
             let mut checkout = git2::build::CheckoutBuilder::new();
             checkout.force();
-            checkout.path(file_path);
+            let _ = checkout.path(file_path);
 
             tokio::task::block_in_place(|| {
                 swl!(repo.checkout_index(Some(&mut index), Some(&mut checkout)))
@@ -4156,7 +4342,7 @@ fn get_uncommitted_file_paths_priv(
 fn has_local_changes_priv(
     repo: &Repository,
     log_callback: &Arc<impl Fn(LogType, String) -> DartFnFuture<()> + Send + Sync + 'static>,
-) -> bool {
+) -> Option<bool> {
     _log(
         Arc::clone(&log_callback),
         LogType::RecommendedAction,
@@ -4169,7 +4355,14 @@ fn has_local_changes_priv(
     opts.update_index(true);
     let statuses = match repo.statuses(Some(&mut opts)) {
         Ok(s) => s,
-        Err(_) => return false,
+        Err(e) => {
+            _log(
+                Arc::clone(&log_callback),
+                LogType::RecommendedAction,
+                format!("Could not read status: {}", e.message()),
+            );
+            return None;
+        }
     };
 
     let index_flags = Status::INDEX_NEW | Status::INDEX_MODIFIED | Status::INDEX_DELETED;
@@ -4190,17 +4383,17 @@ fn has_local_changes_priv(
             let workdir_oid = submodule.workdir_id();
 
             if head_oid != index_oid || head_oid != workdir_oid {
-                return true;
+                return Some(true);
             }
             continue;
         }
 
         if entry.status().intersects(relevant_flags) {
-            return true;
+            return Some(true);
         }
     }
 
-    false
+    Some(false)
 }
 
 pub async fn abort_merge(
@@ -4211,6 +4404,8 @@ pub async fn abort_merge(
 
     let repo = Repository::open(path_string)?;
     let merge_head_path = repo.path().join("MERGE_HEAD");
+    let revert_head_path = repo.path().join("REVERT_HEAD");
+    let cherry_pick_head_path = repo.path().join("CHERRY_PICK_HEAD");
 
     _log(
         Arc::clone(&log_callback),
@@ -4218,7 +4413,10 @@ pub async fn abort_merge(
         format!("path: {}", merge_head_path.to_string_lossy()),
     );
 
-    if Path::new(&merge_head_path).exists() {
+    if Path::new(&merge_head_path).exists()
+        || Path::new(&revert_head_path).exists()
+        || Path::new(&cherry_pick_head_path).exists()
+    {
         _log(
             Arc::clone(&log_callback),
             LogType::Global,
@@ -4312,7 +4510,7 @@ fn get_branch_name_priv(repo: &Repository) -> Option<String> {
 
     if head.is_branch() {
         return Some(head.shorthand().unwrap().to_string());
-    } else if let Some(name) = head.name() {
+    } else if let Ok(name) = head.name() {
         if name.starts_with("refs/remotes/") {
             return Some(name.trim_start_matches("refs/remotes/").to_string());
         }
@@ -4340,7 +4538,7 @@ pub async fn get_branch_names(
     let local_branches = swl!(repo.branches(Some(BranchType::Local)))?;
     for branch_result in local_branches {
         if let Ok((branch, _)) = branch_result {
-            if let Some(name) = branch.name().ok().flatten() {
+            if let Some(name) = branch.name().ok() {
                 local_set.insert(name.to_string());
             }
         }
@@ -4349,7 +4547,7 @@ pub async fn get_branch_names(
     let remote_branches = swl!(repo.branches(Some(BranchType::Remote)))?;
     for branch_result in remote_branches {
         if let Ok((branch, _)) = branch_result {
-            if let Some(name) = branch.name().ok().flatten() {
+            if let Some(name) = branch.name().ok() {
                 if name.contains("HEAD") {
                     continue;
                 }
@@ -4372,7 +4570,45 @@ pub async fn get_branch_names(
         all_names.insert(name.clone());
     }
 
-    Ok(all_names
+    let current_branch = get_branch_name_priv(&repo);
+    let mut recent_branches: Vec<String> = Vec::new();
+    if let Ok(reflog) = repo.reflog("HEAD") {
+        for entry in reflog.iter() {
+            if let Ok(Some(message)) = entry.message() {
+                if let Some(rest) = message.strip_prefix("checkout: moving from ") {
+                    if let Some((_, to)) = rest.split_once(" to ") {
+                        let name = to.trim().strip_prefix("refs/heads/").unwrap_or(to.trim());
+                        if !name.is_empty()
+                            && all_names.contains(name)
+                            && !recent_branches.iter().any(|branch| branch == name)
+                        {
+                            recent_branches.push(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut ordered_names: Vec<String> = Vec::new();
+    if let Some(current) = current_branch {
+        if all_names.contains(&current) {
+            ordered_names.push(current);
+        }
+    }
+    for name in recent_branches {
+        if !ordered_names.contains(&name) {
+            ordered_names.push(name);
+        }
+    }
+    let mut remaining: Vec<String> = all_names
+        .into_iter()
+        .filter(|name| !ordered_names.contains(name))
+        .collect();
+    remaining.sort_by_key(|name| name.to_lowercase());
+    ordered_names.extend(remaining);
+
+    Ok(ordered_names
         .into_iter()
         .map(|name| {
             let is_local = local_set.contains(&name);
@@ -4423,7 +4659,7 @@ pub async fn list_remotes(
     let remotes = swl!(repo.remotes())?;
     Ok(remotes
         .iter()
-        .filter_map(|r| r.map(|s| s.to_string()))
+        .filter_map(|r| r.ok().map(|s| s.to_string()))
         .collect())
 }
 
@@ -4439,7 +4675,7 @@ pub async fn init_repository(
         "Initialising repository".to_string(),
     );
     let mut opts = git2::RepositoryInitOptions::new();
-    opts.initial_head("main");
+    let _ = opts.initial_head("main");
     Repository::init_opts(Path::new(path_string), &opts)?;
     Ok(())
 }
@@ -4720,6 +4956,7 @@ pub async fn recreate_deleted_index(path_string: String) -> Result<(), git2::Err
 pub async fn prune_corrupted_loose_objects(path_string: String) -> Result<(), git2::Error> {
     let repo = swl!(Repository::open(&path_string))?;
     let odb = swl!(repo.odb())?;
+    let loose_name_len = oid_hex_len(&repo) - 2;
     let objects_dir = Path::new(&path_string).join(".git").join("objects");
     let mut pruned = 0u32;
 
@@ -4756,13 +4993,15 @@ pub async fn prune_corrupted_loose_objects(path_string: String) -> Result<(), gi
                 None => continue,
             };
 
-            // Loose object filenames are 38 hex chars
-            if file_name_str.len() != 38 || !file_name_str.chars().all(|c| c.is_ascii_hexdigit()) {
+            // Loose object filenames are the object id minus its 2 char directory prefix
+            if file_name_str.len() != loose_name_len
+                || !file_name_str.chars().all(|c| c.is_ascii_hexdigit())
+            {
                 continue;
             }
 
             let hex = format!("{}{}", dir_name_str, file_name_str);
-            let oid = match git2::Oid::from_str(&hex) {
+            let oid = match parse_oid(&repo, &hex) {
                 Ok(o) => o,
                 Err(_) => continue,
             };
@@ -4804,7 +5043,7 @@ pub async fn create_branch_from_commit(
 
     let repo = swl!(Repository::open(Path::new(path_string)))?;
 
-    let oid = swl!(git2::Oid::from_str(commit_sha))?;
+    let oid = swl!(parse_oid(&repo, commit_sha))?;
     let commit = swl!(repo.find_commit(oid))?;
 
     let new_branch = swl!(repo.branch(new_branch_name, &commit, false))?;
@@ -4852,7 +5091,7 @@ pub async fn checkout_commit(
 
     let repo = swl!(Repository::open(Path::new(path_string)))?;
 
-    let oid = swl!(git2::Oid::from_str(commit_sha))?;
+    let oid = swl!(parse_oid(&repo, commit_sha))?;
     let commit = swl!(repo.find_commit(oid))?;
     let object = commit.as_object();
 
@@ -4892,7 +5131,7 @@ pub async fn create_tag(
 
     let repo = swl!(Repository::open(Path::new(path_string)))?;
 
-    let oid = swl!(git2::Oid::from_str(commit_sha))?;
+    let oid = swl!(parse_oid(&repo, commit_sha))?;
     let commit = swl!(repo.find_commit(oid))?;
 
     swl!(repo.tag_lightweight(tag_name, commit.as_object(), false))?;
@@ -4909,6 +5148,7 @@ pub async fn create_tag(
 pub async fn revert_commit(
     path_string: &String,
     commit_sha: &String,
+    commit_signing_credentials: Option<(String, String)>,
     log: impl Fn(LogType, String) -> DartFnFuture<()> + Send + Sync + 'static,
 ) -> Result<(), git2::Error> {
     let log_callback = Arc::new(log);
@@ -4924,10 +5164,10 @@ pub async fn revert_commit(
 
     let repo = swl!(Repository::open(Path::new(path_string)))?;
 
-    let oid = swl!(git2::Oid::from_str(commit_sha))?;
-    let commit = swl!(repo.find_commit(oid))?;
+    let oid = swl!(parse_oid(&repo, commit_sha))?;
+    let target_commit = swl!(repo.find_commit(oid))?;
 
-    swl!(repo.revert(&commit, None))?;
+    swl!(repo.revert(&target_commit, None))?;
 
     let mut index = swl!(repo.index())?;
     let tree_oid = swl!(index.write_tree())?;
@@ -4936,15 +5176,17 @@ pub async fn revert_commit(
     let signature = swl!(repo.signature())?;
     let head_commit = swl!(repo.head()?.peel_to_commit())?;
 
-    let message = format!("Revert \"{}\"", commit.message().unwrap_or("").trim());
+    let message = format!("Revert \"{}\"", target_commit.message().unwrap_or("").trim());
 
-    swl!(repo.commit(
+    swl!(commit(
+        &repo,
         Some("HEAD"),
-        &signature,
         &signature,
         &message,
         &tree,
         &[&head_commit],
+        commit_signing_credentials,
+        &log_callback,
     ))?;
 
     _log(
@@ -5063,7 +5305,7 @@ pub async fn reset_to_commit(
 
     let repo = swl!(Repository::open(Path::new(path_string)))?;
 
-    let oid = swl!(git2::Oid::from_str(commit_sha))?;
+    let oid = swl!(parse_oid(&repo, commit_sha))?;
     let commit = swl!(repo.find_commit(oid))?;
 
     swl!(repo.reset(commit.as_object(), ResetType::Hard, None))?;
@@ -5084,6 +5326,7 @@ pub async fn cherry_pick_commit(
     path_string: &String,
     commit_sha: &String,
     target_branch: &String,
+    commit_signing_credentials: Option<(String, String)>,
     log: impl Fn(LogType, String) -> DartFnFuture<()> + Send + Sync + 'static,
 ) -> Result<(), git2::Error> {
     let log_callback = Arc::new(log);
@@ -5115,10 +5358,10 @@ pub async fn cherry_pick_commit(
         swl!(repo.set_head(&format!("refs/heads/{}", target_branch)))?;
     }
 
-    let oid = swl!(git2::Oid::from_str(commit_sha))?;
-    let commit = swl!(repo.find_commit(oid))?;
+    let oid = swl!(parse_oid(&repo, commit_sha))?;
+    let target_commit = swl!(repo.find_commit(oid))?;
 
-    swl!(repo.cherrypick(&commit, None))?;
+    swl!(repo.cherrypick(&target_commit, None))?;
 
     let mut index = swl!(repo.index())?;
 
@@ -5137,15 +5380,17 @@ pub async fn cherry_pick_commit(
     let signature = swl!(repo.signature())?;
     let head_commit = swl!(repo.head()?.peel_to_commit())?;
 
-    let message = commit.message().unwrap_or("").trim().to_string();
+    let message = target_commit.message().unwrap_or("").trim().to_string();
 
-    swl!(repo.commit(
+    swl!(commit(
+        &repo,
         Some("HEAD"),
-        &signature,
         &signature,
         &message,
         &tree,
         &[&head_commit],
+        commit_signing_credentials,
+        &log_callback,
     ))?;
 
     swl!(repo.cleanup_state())?;
@@ -5183,7 +5428,7 @@ pub async fn squash_commits(
 
     let repo = swl!(Repository::open(Path::new(path_string)))?;
 
-    let oldest_oid = swl!(git2::Oid::from_str(oldest_commit_sha))?;
+    let oldest_oid = swl!(parse_oid(&repo, oldest_commit_sha))?;
     let oldest_commit = swl!(repo.find_commit(oldest_oid))?;
 
     if oldest_commit.parent_count() == 0 {
@@ -5225,3 +5470,4 @@ pub async fn squash_commits(
 
     Ok(())
 }
+

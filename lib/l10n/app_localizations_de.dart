@@ -1104,6 +1104,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Fügen Sie Ihren privaten Schlüssel unten ein, um ein bestehendes Konto zu verwenden. \n\nStellen Sie sicher, dass Sie den Schlüssel in einer sicheren Umgebung einfügen, da jeder mit Zugriff auf diesen Schlüssel Ihr Konto kontrollieren kann.';
 
   @override
+  String get sshAuthKeyTypes =>
+      'Supports OpenSSH Ed25519, ECDSA, and RSA keys. PEM RSA and ECDSA keys also work. Passphrase is optional. DSA and FIDO security keys are not supported.';
+
+  @override
   String get importKey => 'importieren';
 
   @override
@@ -1330,6 +1334,12 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get enableLineWrap => 'Zeilenumbruch in Editoren aktivieren';
+
+  @override
+  String get disableMmap => 'Disable Memory Mapped Files';
+
+  @override
+  String get disableMmapDescription => 'Work around clone and sync failures on shared storage. Uses more memory and may be slower.';
 
   @override
   String get excludeFromRecents => 'Aus letzten ausschließen';
@@ -1653,6 +1663,33 @@ class AppLocalizationsDe extends AppLocalizations {
   String get create => 'Erstellen';
 
   @override
+  String get branchesSheetTitle => 'Branches';
+
+  @override
+  String get branchesSheetSubtitle => 'Switch, copy, rename, delete or create branches.';
+
+  @override
+  String get newBranch => 'New branch';
+
+  @override
+  String get copyBranchName => 'Copy branch name';
+
+  @override
+  String get renameBranchAction => 'Rename branch';
+
+  @override
+  String get deleteBranchAction => 'Delete branch';
+
+  @override
+  String get branchCopied => 'Copied \"%s\"';
+
+  @override
+  String get branchDeleted => 'Deleted \"%s\"';
+
+  @override
+  String get branchCreated => 'Created \"%s\"';
+
+  @override
   String get createBranch => 'Neuen Branch erstellen';
 
   @override
@@ -1968,6 +2005,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get actionFilterFailed => 'Fehlgeschlagen';
 
   @override
+  String get fetchFailed => 'Could not load…';
+
+  @override
+  String get retry => 'Retry';
+
+  @override
   String get mergeRequests => 'Merge Requests';
 
   @override
@@ -2069,6 +2112,214 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get errorReadingZlibStream => 'Bekanntes Problem auf bestimmten Geräten. Behebbar mit der letzten Legacy-Version der App.';
+
+  @override
+  String get errorWhatHappened => 'What happened';
+
+  @override
+  String get errorSuggestedFix => 'Suggested fix';
+
+  @override
+  String get errorTechnicalDetails => 'Technical details';
+
+  @override
+  String get errorDetailsMore => 'More';
+
+  @override
+  String get errorDetailsLess => 'Less';
+
+  @override
+  String get errorCopied => 'Copied';
+
+  @override
+  String get errorOpSyncTitle => 'Couldn\'t sync';
+
+  @override
+  String get errorOpSyncVerb => 'syncing';
+
+  @override
+  String get errorOpPushTitle => 'Couldn\'t push changes';
+
+  @override
+  String get errorOpPushVerb => 'pushing';
+
+  @override
+  String get errorOpPullTitle => 'Couldn\'t pull changes';
+
+  @override
+  String get errorOpPullVerb => 'pulling';
+
+  @override
+  String get errorOpFetchTitle => 'Couldn\'t fetch';
+
+  @override
+  String get errorOpFetchVerb => 'fetching';
+
+  @override
+  String get errorOpCommitTitle => 'Couldn\'t commit';
+
+  @override
+  String get errorOpCommitVerb => 'committing';
+
+  @override
+  String get errorOpCloneTitle => 'Clone failed';
+
+  @override
+  String get errorOpCloneVerb => 'cloning';
+
+  @override
+  String get errorUnknownVerb => 'processing';
+
+  @override
+  String get errorUnknownMessage =>
+      'Something unexpected went wrong while %s. It\'s probably not something you did.\n\nTry again, and if it keeps happening, please report it so it can be fixed.';
+
+  @override
+  String get errorIndexDamagedMessage => 'Git\'s index, the file that tracks what\'s staged, is damaged.';
+
+  @override
+  String get errorRepairIndexLabel => 'Repair index';
+
+  @override
+  String get errorRepairIndexDescription => 'Rebuilds the index from your last commit. Your files and commits aren\'t touched.';
+
+  @override
+  String get errorRepairIndexConfirm => 'This replaces .git/index. Anything you staged will need staging again.';
+
+  @override
+  String get errorIndexLockedMessage => 'Another Git operation left a lock file behind, so GitSync can\'t change the repo.';
+
+  @override
+  String get errorRemoveLockLabel => 'Remove lock file';
+
+  @override
+  String get errorRemoveLockDescription => 'Deletes the leftover .git/index.lock. Safe as long as no other Git app is using this folder.';
+
+  @override
+  String get errorRemoveLockConfirm => 'Make sure no other Git app is syncing this folder right now.';
+
+  @override
+  String get errorFetchRecordDamagedMessage => 'The record of the last fetch is damaged.';
+
+  @override
+  String get errorClearFetchLabel => 'Clear fetch record';
+
+  @override
+  String get errorClearFetchDescription => 'Deletes FETCH_HEAD. It\'s recreated on the next sync.';
+
+  @override
+  String get errorClearFetchConfirm => 'This deletes .git/FETCH_HEAD. Nothing else is changed.';
+
+  @override
+  String get errorDataDamagedMessage => 'Some of the repository\'s stored data is damaged.';
+
+  @override
+  String get errorRemoveDamagedLabel => 'Remove damaged data';
+
+  @override
+  String get errorRemoveDamagedDescription => 'Deletes the damaged objects. They\'re downloaded again on the next sync.';
+
+  @override
+  String get errorRemoveDamagedConfirm => 'Unpushed commits that use the damaged data may be lost.';
+
+  @override
+  String get errorAndroidFilenameMessage =>
+      'A file in this repo has a name Android doesn\'t allow, so it can\'t be written. Rename it on another device and sync again.\n\nNot allowed characters are \" * / : < > ? \\ |';
+
+  @override
+  String get errorOpenGuideLabel => 'Open guide';
+
+  @override
+  String get errorOpenGuideDescription => 'Shows how to find and rename the affected files.';
+
+  @override
+  String get errorAuthorMissingMessage => 'Commits need an author name and email, and this repo doesn\'t have them set.';
+
+  @override
+  String get errorLegacyVersionMessage =>
+      'This is a known issue on some devices. The last legacy version of the app works around it, with some features missing.';
+
+  @override
+  String get errorMmapMessage => 'This is a known issue on some devices with shared storage. Toggling memory mapped files may work around it.';
+
+  @override
+  String get errorToggleMmapLabel => 'Toggle memory mapped files';
+
+  @override
+  String get errorToggleMmapDescription => 'Switches memory mapped files on or off for libgit2. Try the operation again after toggling.';
+
+  @override
+  String get errorGetLegacyLabel => 'Get legacy version';
+
+  @override
+  String get errorGetLegacyDescription => 'Opens the v1.708 release page.';
+
+  @override
+  String get errorNetworkResolveMessage => 'Couldn\'t reach the server. Check your internet connection and the repository URL.';
+
+  @override
+  String get errorOfflineMessage => 'You\'re offline. Connect to the internet and try again.';
+
+  @override
+  String get errorAuthRejectedMessage => 'The server rejected your login, or this repo needs one.';
+
+  @override
+  String get errorAuthMismatchMessage => 'This repo needs a different kind of login than the one set.';
+
+  @override
+  String get errorClassNetMessage => 'Couldn\'t reach the server. Check your connection and try again.';
+
+  @override
+  String get errorClassHttpMessage => 'The server returned an error. If it mentions access, try signing in again.';
+
+  @override
+  String get errorClassSslMessage =>
+      'Couldn\'t make a secure connection to the server. Check the date and time on your device, or try another network.';
+
+  @override
+  String get errorClassSshMessage => 'The SSH connection failed. Check your key is added to your account.';
+
+  @override
+  String get errorClassCorruptedMessage => 'Part of the repository\'s internal data is damaged.';
+
+  @override
+  String get errorClassFileMessage => 'GitSync couldn\'t read or write a file in the repo folder. Check storage permissions.';
+
+  @override
+  String get errorClassLocalChangesMessage => 'Local changes are blocking this operation.';
+
+  @override
+  String get errorRetryLabel => 'Try again';
+
+  @override
+  String get errorReauthLabel => 'Re-authenticate';
+
+  @override
+  String get errorReauthDescription => 'Sign in again or pick different credentials for this repo.';
+
+  @override
+  String get errorSetAuthorLabel => 'Set author details';
+
+  @override
+  String get errorSetAuthorDescription => 'Opens repository settings at the author fields.';
+
+  @override
+  String get errorFixedTitle => 'Repaired';
+
+  @override
+  String get errorFixedLabel => 'Fixed';
+
+  @override
+  String get errorFixedMessage => 'The repo is repaired. Sync again to pick up where it left off.';
+
+  @override
+  String get errorAreYouSure => 'Are you sure?';
+
+  @override
+  String get errorSyncNowLabel => 'Sync now';
+
+  @override
+  String get errorReportBug => 'Report bug';
 
   @override
   String get gitObsidianFoundTitle => 'Obsidian Git Warnung';
@@ -2473,4 +2724,387 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get aiStopGeneratingMsg => 'This will cancel the current response. Any partial output will be kept.';
+
+  @override
+  String get remotes => 'Remotes';
+
+  @override
+  String get remoteCountOne => '%s remote';
+
+  @override
+  String get remoteCountMany => '%s remotes';
+
+  @override
+  String get remoteSheetSubtitle => 'Tap a remote to use it for sync. Use the menu to edit or remove it.';
+
+  @override
+  String get remoteActions => 'Remote actions';
+
+  @override
+  String get active => 'Active';
+
+  @override
+  String get editUrl => 'Edit URL';
+
+  @override
+  String get openInBrowser => 'Open in browser';
+
+  @override
+  String get copyUrl => 'Copy URL';
+
+  @override
+  String get remove => 'Remove';
+
+  @override
+  String get removeRemote => 'Remove remote';
+
+  @override
+  String get removeRemoteDescription => 'Remove \"%s\" from this repository?';
+
+  @override
+  String get removeRemoteNote => 'This only removes the remote from your local repository. Nothing is deleted on the remote host.';
+
+  @override
+  String get editRemoteUrl => 'Edit remote URL';
+
+  @override
+  String get setRemoteUrlDescription => 'Update the URL for \"%s\".';
+
+  @override
+  String get renameRemoteDescription => 'Choose a new name for \"%s\".';
+
+  @override
+  String get remoteNameExists => 'A remote named \"%s\" already exists.';
+
+  @override
+  String get save => 'Save';
+
+  @override
+  String get remoteNameHint => 'upstream';
+
+  @override
+  String get remoteUrlHint => 'https://github.com/…';
+
+  @override
+  String get addRemoteDescription => 'Add another remote to push to or pull from.';
+
+  @override
+  String get addedAndSelectedRemote => 'Added and selected \"%s\"';
+
+  @override
+  String get updatedRemoteUrl => 'Updated \"%s\" URL';
+
+  @override
+  String get renamedTo => 'Renamed to \"%s\"';
+
+  @override
+  String get removedRemote => 'Removed \"%s\"';
+
+  @override
+  String get urlCopied => 'URL copied';
+
+  @override
+  String get openingInBrowser => 'Opening in browser';
+
+  @override
+  String get authScreenTitle => 'Auth';
+
+  @override
+  String get addSignIn => 'Add sign-in';
+
+  @override
+  String get signInAgain => 'Sign in again';
+
+  @override
+  String get signedInAgain => 'Signed in again';
+
+  @override
+  String get signedInAgainUpdated => 'Signed in again · updated for %s repositories';
+
+  @override
+  String get chooseSignInForRepo => 'Choose a sign-in for this repository, or add a new one.';
+
+  @override
+  String get noSavedSignIns => 'No saved sign-ins yet.';
+
+  @override
+  String get notUsed => 'Not used';
+
+  @override
+  String get renamedSignIn => 'Renamed to %s';
+
+  @override
+  String get deletedSignIn => 'Deleted %s';
+
+  @override
+  String get renameSignIn => 'Rename sign-in';
+
+  @override
+  String get profileName => 'Name';
+
+  @override
+  String get renameSignInHelper => 'Only changes how it appears in GitSync.';
+
+  @override
+  String get deleteSignIn => 'Delete sign-in';
+
+  @override
+  String get deleteSignInDescription => 'Delete \"%s\" from this device?';
+
+  @override
+  String get deleteSignInUnused => 'No repositories use it.';
+
+  @override
+  String get deleteSignInUsed => '%s uses it and will need to sign in again before syncing.';
+
+  @override
+  String get deleteSignInUsedPlural => '%s use it and will need to sign in again before syncing.';
+
+  @override
+  String get useForAllRemotesTitle => 'Use for all remotes?';
+
+  @override
+  String get useForAllRemotesDescription => 'Use %s for every remote in this repository, or only %s?';
+
+  @override
+  String get onlyRemote => 'Only %s';
+
+  @override
+  String get allRemotes => 'All remotes';
+
+  @override
+  String get authDetailAllRepos => 'All repos';
+
+  @override
+  String get authDetailSelectedRepos => 'Selected repos';
+
+  @override
+  String get authDetailAnySsh => 'Any SSH remote';
+
+  @override
+  String get authDetailHttps => 'HTTPS remote';
+
+  @override
+  String get commitSectionTitle => 'Commits';
+
+  @override
+  String get authorTitle => 'Author';
+
+  @override
+  String get authorSheetSubtitle => 'Used to identify you in commit history';
+
+  @override
+  String get syncMessageTitle => 'Sync message';
+
+  @override
+  String get syncMessageSheetSubtitle => 'Commit message used when GitSync syncs changes';
+
+  @override
+  String get syncMessageHelper => 'Use %s for the date and time';
+
+  @override
+  String get syncMessageTimeFormatHelper => 'Uses standard datetime formatting syntax';
+
+  @override
+  String get defaultAuthorTitle => 'Default author';
+
+  @override
+  String get defaultSyncMessageTitle => 'Default sync message';
+
+  @override
+  String get commitSigningTitle => 'Commit signing';
+
+  @override
+  String get commitSigningSheetSubtitle => 'Sign commits to verify your identity';
+
+  @override
+  String get keyImportedDescription => 'Commits are signed with this key';
+
+  @override
+  String get authKeySigningDescription => 'Using your SSH auth key for commit signing';
+
+  @override
+  String get noKeyImported => 'No key imported';
+
+  @override
+  String get authKeyInUse => 'Auth key in use';
+
+  @override
+  String get statusOn => 'On';
+
+  @override
+  String get statusOff => 'Off';
+
+  @override
+  String get importMode => 'Import';
+
+  @override
+  String get generateMode => 'Generate';
+
+  @override
+  String get generateSigningKey => 'Generate & upload';
+
+  @override
+  String get replaceKey => 'Replace key';
+
+  @override
+  String get signingKeyGeneratedUploaded => 'Signing key generated and uploaded';
+
+  @override
+  String get signingKeyUploadUnavailable => 'Choose an OAuth sign-in to upload a signing key';
+
+  @override
+  String get signingKeyUploadFailed => 'Could not upload the signing key';
+
+  @override
+  String get permissionsRequiredTitle => 'Additional permissions required';
+
+  @override
+  String get permissionsRequiredDescription =>
+      'This sign-in was created with an older version of GitSync. Reauthorize it to grant the permissions this feature needs.';
+
+  @override
+  String get requiredPermissionsLabel => 'Required permissions';
+
+  @override
+  String get reauthorize => 'Reauthorize';
+
+  @override
+  String get generateKeyDescription => 'Generate a new Ed25519 SSH key on this device and add it to %s for commit signing';
+
+  @override
+  String get generateKeyPassphraseHint => 'Leave empty for no passphrase';
+
+  @override
+  String get authKeyToggleSubtitle => 'Sign commits with your SSH auth key. Supports Ed25519, ECDSA, and RSA.';
+
+  @override
+  String get commitSigningKeyTypes =>
+      'OpenSSH private key. Supports Ed25519, ECDSA, and RSA. Passphrase is optional. PEM, DSA, and FIDO security keys are not supported.';
+
+  @override
+  String get oauthFeaturesSection => 'OAuth features';
+
+  @override
+  String get postFooterTitle => 'Post footer';
+
+  @override
+  String get postFooterSheetSubtitle => 'Appended to issues, comments, and pull requests you create';
+
+  @override
+  String get postFooterHint => 'Add text to append…';
+
+  @override
+  String get filesSection => 'Files';
+
+  @override
+  String get gitIgnoreExcludeTitle => '.gitignore & exclude';
+
+  @override
+  String get noPatterns => 'No patterns';
+
+  @override
+  String get patternCountOne => '%s pattern';
+
+  @override
+  String get patternCountMany => '%s patterns';
+
+  @override
+  String get ignoreFilesSheetSubtitle => 'Files or folders to ignore for this repository';
+
+  @override
+  String get ignoreAllDevicesDescription => 'Files or folders to ignore on all devices';
+
+  @override
+  String get ignoreThisDeviceDescription => 'Files or folders to ignore on this device';
+
+  @override
+  String get openInEditor => 'Open in editor';
+
+  @override
+  String get fileContentsHint => 'Enter file contents…';
+
+  @override
+  String get untrackAllDescription => 'Stop tracking files, keep them on disk';
+
+  @override
+  String get untrackAllTitle => 'Untrack all files';
+
+  @override
+  String get untrackAllConfirm => 'Stop tracking all files in this repository?';
+
+  @override
+  String get untrackAllNote => 'Files stay on disk, but Git will stop tracking them until you add them again.';
+
+  @override
+  String get untrackedAllFiles => 'Untracked all files';
+
+  @override
+  String get connectionSection => 'Connection';
+
+  @override
+  String get logsTitle => 'Logs';
+
+  @override
+  String get newer => 'Newer';
+
+  @override
+  String get older => 'Older';
+
+  @override
+  String get logFilterShow => 'Show';
+
+  @override
+  String get logLevelErrors => 'Errors';
+
+  @override
+  String get logLevelWarnings => 'Warnings';
+
+  @override
+  String get logLevelInfo => 'Info';
+
+  @override
+  String get logLevelRoutine => 'Routine';
+
+  @override
+  String get logLevelDebug => 'Debug';
+
+  @override
+  String get jumpToError => 'Jump to error';
+
+  @override
+  String get noLogEntries => 'No log entries';
+
+  @override
+  String get noMatchingLogEntries => 'No log entries match the current filters';
+
+  @override
+  String get queueLabel => 'Queue';
+
+  @override
+  String get queueRunning => 'Running';
+
+  @override
+  String get queueQueued => 'Queued';
+
+  @override
+  String get thisDevice => 'This device';
+
+  @override
+  String get copyDeviceInfo => 'Copy device info';
+
+  @override
+  String get deviceInfoCopied => 'Device info copied';
+
+  @override
+  String get manualOnly => 'Manual only';
+
+  @override
+  String get scheduledEvery => 'Every %s';
+
+  @override
+  String get queueEmpty => 'Queue empty';
+
+  @override
+  String get jumpToNextError => 'Jump to next error';
 }

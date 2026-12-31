@@ -97,6 +97,17 @@ const String failedToReadIndexError = "The repository index is corrupted or miss
 const String errorLoadingKnownHosts = "error loading known_hosts";
 const String errorLoadingKnownHostsError =
     "Could not load SSH known hosts file. Try toggling \"Disable SSL Verification\" in repository settings, or re-enter your SSH credentials.";
+const String noRouteToHost = "no route to host";
+const String noRouteToHostError = "Could not reach the remote server. Check your internet connection and try again.";
+const String httpNotFound = "unexpected http status code: 404";
+const String httpNotFoundError = "Remote not found. Check your network connection or the remote URL.";
+const String failedHostLookup = "failed host lookup";
+const String failedHostLookupError = "Could not look up the remote server address. Check your internet connection and try again.";
+const String theIndexIsLockedError =
+    "A previous operation left a lock file behind, so this one could not run. Wait for any sync in progress to finish, then try again. If it keeps happening, delete .git/index.lock from the repository folder.";
+const String failedToLockFile = "failed to lock file";
+const String failedToLockFileError =
+    "A lock file is blocking this operation. Wait for any sync in progress to finish, then try again. If it keeps happening, delete the leftover .lock file from the repository folder.";
 
 // Sync Dialogs
 const String resolvingMerge = "Resolving merge…";
@@ -112,7 +123,7 @@ const String mergeConflictNotificationBody = "There is an irreconcilable differe
 // Settings Page
 const String defaultSyncMessage = "Last Sync: %s (Mobile)";
 const String defaultSyncMessageTimeFormat = "yyyy-MM-dd HH:mm";
-const String defaultPostFooter = '\n<sub>CREATED WITH <a href="https://github.com/ViscousPot/GitSync">GITSYNC</a></sub>';
+const String defaultPostFooter = '\n<sub>Created with <a href="https://github.com/ViscousPot/GitSync">GitSync</a></sub>';
 
 const String apiBaseUrl = "https://api.gitsync.viscouspotenti.al";
 
@@ -140,7 +151,6 @@ const String githubImproveTranslationsDocs = "https://github.com/ViscousPot/GitS
 const String contributeLink = "https://github.com/sponsors/ViscousPot?sponsor=ViscousPot&frequency=one-time&amount=15";
 const String githubIssueTemplate =
     "https://www.github.com/ViscousPot/GitSync/issues/new?template=BUG_REPORT.yaml&title=[Bug]:%20(%s)%%20Application%%20Error!&labels=%s,bug&logs=%s";
-const String release1708Link = "https://github.com/ViscousPot/GitSync/releases/tag/v1.708";
 const String githubAppsLink = "https://github.com/apps/gitsync-viscouspotential";
 const String playStoreLink = "https://play.google.com/store/apps/details?id=com.viscouspot.gitsync";
 const String githubInstallationsLink = "https://github.com/settings/installations/%s";

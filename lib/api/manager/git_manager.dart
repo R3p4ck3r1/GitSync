@@ -9,6 +9,7 @@ import 'package:GitSync/api/helper.dart';
 import 'package:GitSync/type/git_provider.dart';
 import 'package:path_provider/path_provider.dart';
 import '../logger.dart';
+import '../remote_censor.dart';
 import 'package:GitSync/api/manager/storage.dart';
 import '../manager/settings_manager.dart';
 import '../../constant/strings.dart';
@@ -89,6 +90,21 @@ Future<T> runGitOperation<T>(LogType type, T Function(Map<String, dynamic>? even
 }
 
 class GitManager {
+  static Future<void> applyMmapSetting() async {
+    final disableMmap = await repoManager.getBool(StorageKey.repoman_disableMmap);
+    await GitManagerRs.setLibgit2MmapEnabled(enabled: !disableMmap);
+  }
+
+  static Future<void> initializeLibgit2() async {
+    await GitManagerRs.init(homepath: Platform.isAndroid ? (await getApplicationDocumentsDirectory()).path : null);
+    await applyMmapSetting();
+  }
+
+  static Future<void> setDisableMmap(bool disable) async {
+    await repoManager.setBool(StorageKey.repoman_disableMmap, disable);
+    await applyMmapSetting();
+  }
+
   static final Map<String, Future<String?> Function()> _errorContentMap = {
     "failed to parse signature - Signature cannot have an empty name or email": () async => missingAuthorDetailsError,
     "authentication required but no callback set": () async =>
@@ -100,9 +116,12 @@ class GitManager {
     "PEM preamble contains invalid data": () async => pemPreambleError,
     "cannot push non-fastforwardable reference": () async => cannotPushNonFastforwardableError,
     "error loading known_hosts": () async => errorLoadingKnownHostsError,
+    httpNotFound: () async => httpNotFoundError,
   };
 
   static final List<String> resyncStrings = ["uncommitted changes exist in index", "unstaged changes exist in workdir"];
+
+  static const _networkRetryDelay = Duration(seconds: 1);
 
   static final _networkStallPatterns = ["network stall detected", "transfer speed was below", "timed out", "network is unreachable"];
   static bool isNetworkStallError(String message) => _networkStallPatterns.any((p) => message.toLowerCase().contains(p.toLowerCase()));
@@ -155,9 +174,30 @@ class GitManager {
     int priority = 3,
     bool expectGitDir = true,
     String? dirPath = null,
+  }) => Logger.runWithRepoIndex(
+    index,
+    () => _runWithLockInternal<T>(typedRunWithLock, index, type, fn, priority: priority, expectGitDir: expectGitDir, dirPath: dirPath),
+  );
+
+  static FutureOr<T?> _runWithLockInternal<T>(
+    FutureOr<T?> Function({
+      required String queueDir,
+      required int index,
+      required int priority,
+      required String fnName,
+      required FutureOr<T?> Function() function,
+    })?
+    typedRunWithLock,
+    int index,
+    LogType type,
+    Future<T?> Function(String dirPath) fn, {
+    int priority = 3,
+    bool expectGitDir = true,
+    String? dirPath = null,
   }) async {
     final fnName = type.name;
     var actionCalled = false;
+    var networkRetried = false;
     (Object, StackTrace)? pendingNetworkError;
 
     Future<T?> action() async {
@@ -169,18 +209,21 @@ class GitManager {
         } catch (e, stackTrace) {
           final errorMsg = e is AnyhowException ? e.message : e.toString();
 
+          String? networkError;
           if (isNetworkStallError(errorMsg)) {
-            Logger.gmLog(type: type, "Network stall detected");
-            pendingNetworkError = (e, stackTrace);
-            return null;
+            networkError = "Network stall detected";
+          } else if (isDnsErrorOnKnownHost(errorMsg) || (isNetworkUnavailableError(errorMsg) && !await hasNetworkConnection())) {
+            networkError = "Network unavailable";
           }
-          if (isDnsErrorOnKnownHost(errorMsg)) {
-            Logger.gmLog(type: type, "Network unavailable");
-            pendingNetworkError = (e, stackTrace);
-            return null;
-          }
-          if (isNetworkUnavailableError(errorMsg) && !await hasNetworkConnection()) {
-            Logger.gmLog(type: type, "Network unavailable");
+
+          if (networkError != null) {
+            if (!networkRetried) {
+              networkRetried = true;
+              Logger.gmLog(type: type, "$networkError, retrying once");
+              await Future.delayed(_networkRetryDelay);
+              return await internalFn(dirPath);
+            }
+            Logger.gmLog(type: type, networkError);
             pendingNetworkError = (e, stackTrace);
             return null;
           }
@@ -318,6 +361,10 @@ class GitManager {
       return uncommittedChangeOverwrittenError;
     }
     if (error.contains(failedToReadIndex)) return failedToReadIndexError;
+    if (error.toLowerCase().contains(noRouteToHost)) return noRouteToHostError;
+    if (error.toLowerCase().contains(failedHostLookup)) return failedHostLookupError;
+    if (message.contains(theIndexIsLocked)) return theIndexIsLockedError;
+    if (message.contains(failedToLockFile)) return failedToLockFileError;
     return message;
   }
 
@@ -427,6 +474,7 @@ class GitManager {
         pathString: dirPath,
         provider: await _gitProvider(setman),
         credentials: await _getCredentials(setman),
+        commitSigningCredentials: await setman.getGitCommitSigningCredentials(),
         log: _logWrapper,
         syncCallback: () {},
       ),
@@ -503,6 +551,7 @@ class GitManager {
           remoteName: await _remote(setman),
           provider: await _gitProvider(setman),
           credentials: await _getCredentials(setman),
+          commitSigningCredentials: await setman.getGitCommitSigningCredentials(),
           log: _logWrapper,
           mergeConflictCallback: () {},
         );
@@ -678,16 +727,16 @@ class GitManager {
     return false;
   }
 
-  static Future<List<GitManagerRs.Commit>> getInitialRecentCommits() async {
-    return (await uiSettingsManager.getStringList(
+  static Future<List<GitManagerRs.Commit>> getInitialRecentCommits([SettingsManager? setman]) async {
+    return (await (setman ?? uiSettingsManager).getStringList(
       StorageKey.setman_recentCommits,
     )).map((item) => CommitJson.fromJson(jsonDecode(stringToBase64.decode(item)))).toList();
   }
 
-  static Future<List<GitManagerRs.Commit>> getRecentCommits({int priority = 1, int? repoIndex}) async {
+  static Future<List<GitManagerRs.Commit>?> getRecentCommits({int priority = 1, int? repoIndex}) async {
     final resolvedIndex = await _resolveRepoIndex(repoIndex);
     final setman = await _resolveSettingsManager(repoIndex);
-    final cachedCommits = await getInitialRecentCommits();
+    final cachedCommits = await getInitialRecentCommits(await SettingsManager.scoped(resolvedIndex));
     final cachedDiffStats = <String, (int, int)>{for (final c in cachedCommits) c.reference: (c.additions, c.deletions)};
     final result = await _runWithLock(priority: priority, GitManagerRs.commitListRunWithLock, resolvedIndex, LogType.RecentCommits, (dirPath) async {
       try {
@@ -700,21 +749,22 @@ class GitManager {
         );
       } catch (e, stackTrace) {
         Logger.logError(LogType.RecentCommits, e, stackTrace);
-        return <GitManagerRs.Commit>[];
+        return null;
       }
     });
 
-    return result ?? <GitManagerRs.Commit>[];
+    return result;
   }
 
-  static Future<List<GitManagerRs.Commit>> getMoreRecentCommits(int skip, {int priority = 1, int? repoIndex}) async {
+  static Future<List<GitManagerRs.Commit>?> getMoreRecentCommits(int skip, {int priority = 1, int? repoIndex}) async {
+    final resolvedIndex = await _resolveRepoIndex(repoIndex);
     final setman = await _resolveSettingsManager(repoIndex);
-    final cachedCommits = await getInitialRecentCommits();
+    final cachedCommits = await getInitialRecentCommits(await SettingsManager.scoped(resolvedIndex));
     final cachedDiffStats = <String, (int, int)>{for (final c in cachedCommits) c.reference: (c.additions, c.deletions)};
     final result = await _runWithLock(
       priority: priority,
       GitManagerRs.commitListRunWithLock,
-      await _resolveRepoIndex(repoIndex),
+      resolvedIndex,
       LogType.RecentCommits,
       (dirPath) async {
         try {
@@ -727,11 +777,11 @@ class GitManager {
           );
         } catch (e, stackTrace) {
           Logger.logError(LogType.RecentCommits, e, stackTrace);
-          return <GitManagerRs.Commit>[];
+          return null;
         }
       },
     );
-    return result ?? <GitManagerRs.Commit>[];
+    return result;
   }
 
   static Future<Map<String, (int, int)>> getCommitDiffStats(List<String> references, {int priority = 1, int? repoIndex}) async {
@@ -867,10 +917,14 @@ class GitManager {
     return parsed;
   }
 
-  static Future<void> setRemoteUrl(String newRemoteUrl, {int? repoIndex}) async {
-    final setman = await _resolveSettingsManager(repoIndex);
+  static Future<void> setRemoteUrl(String newRemoteUrl, {required String remoteName, int? repoIndex}) async {
     return await _runWithLock(GitManagerRs.voidRunWithLock, await _resolveRepoIndex(repoIndex), LogType.SetRemoteUrl, (dirPath) async {
-      await GitManagerRs.setRemoteUrl(pathString: dirPath, remoteName: await setman.getRemote(), newRemoteUrl: newRemoteUrl, log: _logWrapper);
+      await GitManagerRs.setRemoteUrl(
+        pathString: dirPath,
+        remoteName: remoteName,
+        newRemoteUrl: newRemoteUrl,
+        log: _logWrapper,
+      );
     });
   }
 
@@ -990,8 +1044,14 @@ class GitManager {
   }
 
   static Future<void> revertCommit(String commitSha, {int? repoIndex}) async {
+    final setman = await _resolveSettingsManager(repoIndex);
     return await _runWithLock(GitManagerRs.voidRunWithLock, await _resolveRepoIndex(repoIndex), LogType.RevertCommit, (dirPath) async {
-      await GitManagerRs.revertCommit(pathString: dirPath, commitSha: commitSha, log: _logWrapper);
+      await GitManagerRs.revertCommit(
+        pathString: dirPath,
+        commitSha: commitSha,
+        commitSigningCredentials: await setman.getGitCommitSigningCredentials(),
+        log: _logWrapper,
+      );
     });
   }
 
@@ -1022,8 +1082,15 @@ class GitManager {
   }
 
   static Future<void> cherryPickCommit(String commitSha, String targetBranch, {int? repoIndex}) async {
+    final setman = await _resolveSettingsManager(repoIndex);
     return await _runWithLock(GitManagerRs.voidRunWithLock, await _resolveRepoIndex(repoIndex), LogType.CherryPickCommit, (dirPath) async {
-      await GitManagerRs.cherryPickCommit(pathString: dirPath, commitSha: commitSha, targetBranch: targetBranch, log: _logWrapper);
+      await GitManagerRs.cherryPickCommit(
+        pathString: dirPath,
+        commitSha: commitSha,
+        targetBranch: targetBranch,
+        commitSigningCredentials: await setman.getGitCommitSigningCredentials(),
+        log: _logWrapper,
+      );
     });
   }
 
@@ -1129,27 +1196,15 @@ class GitManager {
       final remoteName = await setman.getRemote();
 
       try {
-        String gitConfigPath = path.join(dirPath, '.git', 'config');
+        final configFile = await _gitConfigFile(dirPath);
 
-        final gitDirFile = File(path.join(dirPath, '.git'));
-        if (await gitDirFile.exists()) {
-          final gitDirContent = await gitDirFile.readAsString();
-          final match = RegExp(r'gitdir:\s*(.+)').firstMatch(gitDirContent);
-          if (match != null) {
-            final actualGitDirPath = path.normalize(path.join(dirPath, match.group(1)!.trim()));
-            gitConfigPath = path.join(actualGitDirPath, 'config');
-          }
-        }
-
-        final configFile = File(gitConfigPath);
-
-        if (!await configFile.exists()) {
+        if (configFile == null) {
           throw Exception('Not a Git repository: $dirPath');
         }
 
         final configContent = await configFile.readAsString();
 
-        print(configContent);
+        print(censorRemotesIn(configContent));
 
         print(remoteName);
 
@@ -1162,16 +1217,73 @@ class GitManager {
 
         String remoteUrl = match.group(1)!.trim();
 
-        print(remoteUrl);
-        print(_convertToWebUrl(remoteUrl));
+        print(censorRemote(remoteUrl));
+        print(censorRemote(_convertToWebUrl(remoteUrl)));
 
         return (remoteUrl, _convertToWebUrl(remoteUrl));
       } catch (e) {
-        print('Error getting Git remote URL: $e');
+        print(censorRemotesIn('Error getting Git remote URL: $e'));
         return null;
       }
     });
   }
+
+  static Future<File?> _gitConfigFile(String dirPath) async {
+    String gitConfigPath = path.join(dirPath, '.git', 'config');
+
+    final gitDirFile = File(path.join(dirPath, '.git'));
+    if (await gitDirFile.exists()) {
+      final gitDirContent = await gitDirFile.readAsString();
+      final match = RegExp(r'gitdir:\s*(.+)').firstMatch(gitDirContent);
+      if (match != null) {
+        final actualGitDirPath = path.normalize(path.join(dirPath, match.group(1)!.trim()));
+        gitConfigPath = path.join(actualGitDirPath, 'config');
+      }
+    }
+
+    final configFile = File(gitConfigPath);
+    if (!await configFile.exists()) return null;
+    return configFile;
+  }
+
+  static Future<List<(String, String, String)>> getRemoteEntries(String dirPath) async {
+    try {
+      final configFile = await _gitConfigFile(dirPath);
+      if (configFile == null) return const [];
+
+      final configContent = await configFile.readAsString();
+      final entries = <(String, String, String)>[];
+      final sectionPattern = RegExp(r'^\s*\[remote\s+"([^"]+)"\]\s*$');
+      final urlPattern = RegExp(r'^\s*url\s*=\s*(.+?)\s*$');
+      String? currentRemote;
+
+      for (final line in const LineSplitter().convert(configContent)) {
+        final sectionMatch = sectionPattern.firstMatch(line);
+        if (sectionMatch != null) {
+          currentRemote = sectionMatch.group(1);
+          continue;
+        }
+        if (line.trimLeft().startsWith('[')) {
+          currentRemote = null;
+          continue;
+        }
+        if (currentRemote == null) continue;
+        final urlMatch = urlPattern.firstMatch(line);
+        if (urlMatch != null) {
+          final remoteUrl = urlMatch.group(1)!.trim();
+          entries.add((currentRemote, remoteUrl, _convertToWebUrl(remoteUrl)));
+          currentRemote = null;
+        }
+      }
+
+      return entries;
+    } catch (e) {
+      Logger.logError(LogType.Global, e, StackTrace.current);
+      return const [];
+    }
+  }
+
+  static String remoteWebUrl(String remoteUrl) => _convertToWebUrl(remoteUrl);
 
   static String _convertToWebUrl(String remoteUrl) {
     remoteUrl = remoteUrl.trim();

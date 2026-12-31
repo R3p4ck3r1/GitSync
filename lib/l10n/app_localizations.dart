@@ -13,6 +13,7 @@ import 'app_localizations_fr.dart';
 import 'app_localizations_ja.dart';
 import 'app_localizations_pt.dart';
 import 'app_localizations_ru.dart';
+import 'app_localizations_vi.dart';
 import 'app_localizations_zh.dart';
 
 // ignore_for_file: type=lint
@@ -106,6 +107,7 @@ abstract class AppLocalizations {
     Locale('ja'),
     Locale('pt'),
     Locale('ru'),
+    Locale('vi'),
     Locale('zh'),
     Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
   ];
@@ -2279,8 +2281,14 @@ abstract class AppLocalizations {
   /// No description provided for @importPrivateKeyMsg.
   ///
   /// In en, this message translates to:
-  /// **'Paste your private key below to use an existing account. \n\nMake sure you are pasting the key in a secure environment, as anyone with access to this key can control your account.'**
+  /// **'Paste your private key below to use an existing account.'**
   String get importPrivateKeyMsg;
+
+  /// No description provided for @sshAuthKeyTypes.
+  ///
+  /// In en, this message translates to:
+  /// **'Supports OpenSSH Ed25519, ECDSA, and RSA keys. PEM RSA and ECDSA keys also work. Passphrase is optional. DSA and FIDO security keys are not supported.'**
+  String get sshAuthKeyTypes;
 
   /// No description provided for @importKey.
   ///
@@ -2731,6 +2739,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enable Line Wrap in Editors'**
   String get enableLineWrap;
+
+  /// No description provided for @disableMmap.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable Memory Mapped Files'**
+  String get disableMmap;
+
+  /// No description provided for @disableMmapDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Work around clone and sync failures on shared storage. Uses more memory and may be slower.'**
+  String get disableMmapDescription;
 
   /// No description provided for @excludeFromRecents.
   ///
@@ -3368,6 +3388,60 @@ abstract class AppLocalizations {
   /// **'Create'**
   String get create;
 
+  /// No description provided for @branchesSheetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Branches'**
+  String get branchesSheetTitle;
+
+  /// No description provided for @branchesSheetSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch, copy, rename, delete or create branches.'**
+  String get branchesSheetSubtitle;
+
+  /// No description provided for @newBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'New branch'**
+  String get newBranch;
+
+  /// No description provided for @copyBranchName.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy branch name'**
+  String get copyBranchName;
+
+  /// No description provided for @renameBranchAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename branch'**
+  String get renameBranchAction;
+
+  /// No description provided for @deleteBranchAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete branch'**
+  String get deleteBranchAction;
+
+  /// No description provided for @branchCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied \"%s\"'**
+  String get branchCopied;
+
+  /// No description provided for @branchDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted \"%s\"'**
+  String get branchDeleted;
+
+  /// No description provided for @branchCreated.
+  ///
+  /// In en, this message translates to:
+  /// **'Created \"%s\"'**
+  String get branchCreated;
+
   /// No description provided for @createBranch.
   ///
   /// In en, this message translates to:
@@ -3992,6 +4066,18 @@ abstract class AppLocalizations {
   /// **'Failed'**
   String get actionFilterFailed;
 
+  /// No description provided for @fetchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load…'**
+  String get fetchFailed;
+
+  /// No description provided for @retry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get retry;
+
   /// No description provided for @mergeRequests.
   ///
   /// In en, this message translates to:
@@ -4189,6 +4275,414 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This is a known issue with specific devices which can be fixed with the last legacy version of the app. Please download it for continued access, though some features may be limited'**
   String get errorReadingZlibStream;
+
+  /// No description provided for @errorWhatHappened.
+  ///
+  /// In en, this message translates to:
+  /// **'What happened'**
+  String get errorWhatHappened;
+
+  /// No description provided for @errorSuggestedFix.
+  ///
+  /// In en, this message translates to:
+  /// **'Suggested fix'**
+  String get errorSuggestedFix;
+
+  /// No description provided for @errorTechnicalDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Technical details'**
+  String get errorTechnicalDetails;
+
+  /// No description provided for @errorDetailsMore.
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get errorDetailsMore;
+
+  /// No description provided for @errorDetailsLess.
+  ///
+  /// In en, this message translates to:
+  /// **'Less'**
+  String get errorDetailsLess;
+
+  /// No description provided for @errorCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get errorCopied;
+
+  /// No description provided for @errorOpSyncTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t sync'**
+  String get errorOpSyncTitle;
+
+  /// No description provided for @errorOpSyncVerb.
+  ///
+  /// In en, this message translates to:
+  /// **'syncing'**
+  String get errorOpSyncVerb;
+
+  /// No description provided for @errorOpPushTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t push changes'**
+  String get errorOpPushTitle;
+
+  /// No description provided for @errorOpPushVerb.
+  ///
+  /// In en, this message translates to:
+  /// **'pushing'**
+  String get errorOpPushVerb;
+
+  /// No description provided for @errorOpPullTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t pull changes'**
+  String get errorOpPullTitle;
+
+  /// No description provided for @errorOpPullVerb.
+  ///
+  /// In en, this message translates to:
+  /// **'pulling'**
+  String get errorOpPullVerb;
+
+  /// No description provided for @errorOpFetchTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t fetch'**
+  String get errorOpFetchTitle;
+
+  /// No description provided for @errorOpFetchVerb.
+  ///
+  /// In en, this message translates to:
+  /// **'fetching'**
+  String get errorOpFetchVerb;
+
+  /// No description provided for @errorOpCommitTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t commit'**
+  String get errorOpCommitTitle;
+
+  /// No description provided for @errorOpCommitVerb.
+  ///
+  /// In en, this message translates to:
+  /// **'committing'**
+  String get errorOpCommitVerb;
+
+  /// No description provided for @errorOpCloneTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clone failed'**
+  String get errorOpCloneTitle;
+
+  /// No description provided for @errorOpCloneVerb.
+  ///
+  /// In en, this message translates to:
+  /// **'cloning'**
+  String get errorOpCloneVerb;
+
+  /// No description provided for @errorUnknownVerb.
+  ///
+  /// In en, this message translates to:
+  /// **'processing'**
+  String get errorUnknownVerb;
+
+  /// No description provided for @errorUnknownMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Something unexpected went wrong while %s. It\'s probably not something you did.\n\nTry again, and if it keeps happening, please report it so it can be fixed.'**
+  String get errorUnknownMessage;
+
+  /// No description provided for @errorIndexDamagedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Git\'s index, the file that tracks what\'s staged, is damaged.'**
+  String get errorIndexDamagedMessage;
+
+  /// No description provided for @errorRepairIndexLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Repair index'**
+  String get errorRepairIndexLabel;
+
+  /// No description provided for @errorRepairIndexDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Rebuilds the index from your last commit. Your files and commits aren\'t touched.'**
+  String get errorRepairIndexDescription;
+
+  /// No description provided for @errorRepairIndexConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'This replaces .git/index. Anything you staged will need staging again.'**
+  String get errorRepairIndexConfirm;
+
+  /// No description provided for @errorIndexLockedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Another Git operation left a lock file behind, so GitSync can\'t change the repo.'**
+  String get errorIndexLockedMessage;
+
+  /// No description provided for @errorRemoveLockLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove lock file'**
+  String get errorRemoveLockLabel;
+
+  /// No description provided for @errorRemoveLockDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Deletes the leftover .git/index.lock. Safe as long as no other Git app is using this folder.'**
+  String get errorRemoveLockDescription;
+
+  /// No description provided for @errorRemoveLockConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Make sure no other Git app is syncing this folder right now.'**
+  String get errorRemoveLockConfirm;
+
+  /// No description provided for @errorFetchRecordDamagedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The record of the last fetch is damaged.'**
+  String get errorFetchRecordDamagedMessage;
+
+  /// No description provided for @errorClearFetchLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear fetch record'**
+  String get errorClearFetchLabel;
+
+  /// No description provided for @errorClearFetchDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Deletes FETCH_HEAD. It\'s recreated on the next sync.'**
+  String get errorClearFetchDescription;
+
+  /// No description provided for @errorClearFetchConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'This deletes .git/FETCH_HEAD. Nothing else is changed.'**
+  String get errorClearFetchConfirm;
+
+  /// No description provided for @errorDataDamagedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Some of the repository\'s stored data is damaged.'**
+  String get errorDataDamagedMessage;
+
+  /// No description provided for @errorRemoveDamagedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove damaged data'**
+  String get errorRemoveDamagedLabel;
+
+  /// No description provided for @errorRemoveDamagedDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Deletes the damaged objects. They\'re downloaded again on the next sync.'**
+  String get errorRemoveDamagedDescription;
+
+  /// No description provided for @errorRemoveDamagedConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpushed commits that use the damaged data may be lost.'**
+  String get errorRemoveDamagedConfirm;
+
+  /// No description provided for @errorAndroidFilenameMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'A file in this repo has a name Android doesn\'t allow, so it can\'t be written. Rename it on another device and sync again.\n\nNot allowed characters are \" * / : < > ? \\ |'**
+  String get errorAndroidFilenameMessage;
+
+  /// No description provided for @errorOpenGuideLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Open guide'**
+  String get errorOpenGuideLabel;
+
+  /// No description provided for @errorOpenGuideDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Shows how to find and rename the affected files.'**
+  String get errorOpenGuideDescription;
+
+  /// No description provided for @errorAuthorMissingMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Commits need an author name and email, and this repo doesn\'t have them set.'**
+  String get errorAuthorMissingMessage;
+
+  /// No description provided for @errorLegacyVersionMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This is a known issue on some devices. The last legacy version of the app works around it, with some features missing.'**
+  String get errorLegacyVersionMessage;
+
+  /// No description provided for @errorMmapMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This is a known issue on some devices with shared storage. Toggling memory mapped files may work around it.'**
+  String get errorMmapMessage;
+
+  /// No description provided for @errorToggleMmapLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle memory mapped files'**
+  String get errorToggleMmapLabel;
+
+  /// No description provided for @errorToggleMmapDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Switches memory mapped files on or off for libgit2. Try the operation again after toggling.'**
+  String get errorToggleMmapDescription;
+
+  /// No description provided for @errorGetLegacyLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Get legacy version'**
+  String get errorGetLegacyLabel;
+
+  /// No description provided for @errorGetLegacyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Opens the v1.708 release page.'**
+  String get errorGetLegacyDescription;
+
+  /// No description provided for @errorNetworkResolveMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t reach the server. Check your internet connection and the repository URL.'**
+  String get errorNetworkResolveMessage;
+
+  /// No description provided for @errorOfflineMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re offline. Connect to the internet and try again.'**
+  String get errorOfflineMessage;
+
+  /// No description provided for @errorAuthRejectedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The server rejected your login, or this repo needs one.'**
+  String get errorAuthRejectedMessage;
+
+  /// No description provided for @errorAuthMismatchMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This repo needs a different kind of login than the one set.'**
+  String get errorAuthMismatchMessage;
+
+  /// No description provided for @errorClassNetMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t reach the server. Check your connection and try again.'**
+  String get errorClassNetMessage;
+
+  /// No description provided for @errorClassHttpMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The server returned an error. If it mentions access, try signing in again.'**
+  String get errorClassHttpMessage;
+
+  /// No description provided for @errorClassSslMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t make a secure connection to the server. Check the date and time on your device, or try another network.'**
+  String get errorClassSslMessage;
+
+  /// No description provided for @errorClassSshMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The SSH connection failed. Check your key is added to your account.'**
+  String get errorClassSshMessage;
+
+  /// No description provided for @errorClassCorruptedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Part of the repository\'s internal data is damaged.'**
+  String get errorClassCorruptedMessage;
+
+  /// No description provided for @errorClassFileMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'GitSync couldn\'t read or write a file in the repo folder. Check storage permissions.'**
+  String get errorClassFileMessage;
+
+  /// No description provided for @errorClassLocalChangesMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Local changes are blocking this operation.'**
+  String get errorClassLocalChangesMessage;
+
+  /// No description provided for @errorRetryLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get errorRetryLabel;
+
+  /// No description provided for @errorReauthLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-authenticate'**
+  String get errorReauthLabel;
+
+  /// No description provided for @errorReauthDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again or pick different credentials for this repo.'**
+  String get errorReauthDescription;
+
+  /// No description provided for @errorSetAuthorLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Set author details'**
+  String get errorSetAuthorLabel;
+
+  /// No description provided for @errorSetAuthorDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Opens repository settings at the author fields.'**
+  String get errorSetAuthorDescription;
+
+  /// No description provided for @errorFixedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Repaired'**
+  String get errorFixedTitle;
+
+  /// No description provided for @errorFixedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Fixed'**
+  String get errorFixedLabel;
+
+  /// No description provided for @errorFixedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The repo is repaired. Sync again to pick up where it left off.'**
+  String get errorFixedMessage;
+
+  /// No description provided for @errorAreYouSure.
+  ///
+  /// In en, this message translates to:
+  /// **'Are you sure?'**
+  String get errorAreYouSure;
+
+  /// No description provided for @errorSyncNowLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync now'**
+  String get errorSyncNowLabel;
+
+  /// No description provided for @errorReportBug.
+  ///
+  /// In en, this message translates to:
+  /// **'Report bug'**
+  String get errorReportBug;
 
   /// No description provided for @gitObsidianFoundTitle.
   ///
@@ -4969,6 +5463,768 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This will cancel the current response. Any partial output will be kept.'**
   String get aiStopGeneratingMsg;
+
+  /// No description provided for @remotes.
+  ///
+  /// In en, this message translates to:
+  /// **'Remotes'**
+  String get remotes;
+
+  /// No description provided for @remoteCountOne.
+  ///
+  /// In en, this message translates to:
+  /// **'%s remote'**
+  String get remoteCountOne;
+
+  /// No description provided for @remoteCountMany.
+  ///
+  /// In en, this message translates to:
+  /// **'%s remotes'**
+  String get remoteCountMany;
+
+  /// No description provided for @remoteSheetSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap a remote to use it for sync. Use the menu to edit or remove it.'**
+  String get remoteSheetSubtitle;
+
+  /// No description provided for @remoteActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote actions'**
+  String get remoteActions;
+
+  /// No description provided for @active.
+  ///
+  /// In en, this message translates to:
+  /// **'Active'**
+  String get active;
+
+  /// No description provided for @editUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit URL'**
+  String get editUrl;
+
+  /// No description provided for @openInBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in browser'**
+  String get openInBrowser;
+
+  /// No description provided for @copyUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy URL'**
+  String get copyUrl;
+
+  /// No description provided for @remove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get remove;
+
+  /// No description provided for @removeRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove remote'**
+  String get removeRemote;
+
+  /// No description provided for @removeRemoteDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove \"%s\" from this repository?'**
+  String get removeRemoteDescription;
+
+  /// No description provided for @removeRemoteNote.
+  ///
+  /// In en, this message translates to:
+  /// **'This only removes the remote from your local repository. Nothing is deleted on the remote host.'**
+  String get removeRemoteNote;
+
+  /// No description provided for @editRemoteUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit remote URL'**
+  String get editRemoteUrl;
+
+  /// No description provided for @setRemoteUrlDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Update the URL for \"%s\".'**
+  String get setRemoteUrlDescription;
+
+  /// No description provided for @renameRemoteDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a new name for \"%s\".'**
+  String get renameRemoteDescription;
+
+  /// No description provided for @remoteNameExists.
+  ///
+  /// In en, this message translates to:
+  /// **'A remote named \"%s\" already exists.'**
+  String get remoteNameExists;
+
+  /// No description provided for @save.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get save;
+
+  /// No description provided for @remoteNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'upstream'**
+  String get remoteNameHint;
+
+  /// No description provided for @remoteUrlHint.
+  ///
+  /// In en, this message translates to:
+  /// **'https://github.com/…'**
+  String get remoteUrlHint;
+
+  /// No description provided for @addRemoteDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Add another remote to push to or pull from.'**
+  String get addRemoteDescription;
+
+  /// No description provided for @addedAndSelectedRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'Added and selected \"%s\"'**
+  String get addedAndSelectedRemote;
+
+  /// No description provided for @updatedRemoteUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Updated \"%s\" URL'**
+  String get updatedRemoteUrl;
+
+  /// No description provided for @renamedTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Renamed to \"%s\"'**
+  String get renamedTo;
+
+  /// No description provided for @removedRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed \"%s\"'**
+  String get removedRemote;
+
+  /// No description provided for @urlCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'URL copied'**
+  String get urlCopied;
+
+  /// No description provided for @openingInBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Opening in browser'**
+  String get openingInBrowser;
+
+  /// No description provided for @authScreenTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Auth'**
+  String get authScreenTitle;
+
+  /// No description provided for @addSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Add sign-in'**
+  String get addSignIn;
+
+  /// No description provided for @signInAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again'**
+  String get signInAgain;
+
+  /// No description provided for @signedInAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed in again'**
+  String get signedInAgain;
+
+  /// No description provided for @signedInAgainUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed in again · updated for %s repositories'**
+  String get signedInAgainUpdated;
+
+  /// No description provided for @chooseSignInForRepo.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a sign-in for this repository, or add a new one.'**
+  String get chooseSignInForRepo;
+
+  /// No description provided for @noSavedSignIns.
+  ///
+  /// In en, this message translates to:
+  /// **'No saved sign-ins yet.'**
+  String get noSavedSignIns;
+
+  /// No description provided for @notUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'Not used'**
+  String get notUsed;
+
+  /// No description provided for @renamedSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Renamed to %s'**
+  String get renamedSignIn;
+
+  /// No description provided for @deletedSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted %s'**
+  String get deletedSignIn;
+
+  /// No description provided for @renameSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename sign-in'**
+  String get renameSignIn;
+
+  /// No description provided for @profileName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get profileName;
+
+  /// No description provided for @renameSignInHelper.
+  ///
+  /// In en, this message translates to:
+  /// **'Only changes how it appears in GitSync.'**
+  String get renameSignInHelper;
+
+  /// No description provided for @deleteSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete sign-in'**
+  String get deleteSignIn;
+
+  /// No description provided for @deleteSignInDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete \"%s\" from this device?'**
+  String get deleteSignInDescription;
+
+  /// No description provided for @deleteSignInUnused.
+  ///
+  /// In en, this message translates to:
+  /// **'No repositories use it.'**
+  String get deleteSignInUnused;
+
+  /// No description provided for @deleteSignInUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'%s uses it and will need to sign in again before syncing.'**
+  String get deleteSignInUsed;
+
+  /// No description provided for @deleteSignInUsedPlural.
+  ///
+  /// In en, this message translates to:
+  /// **'%s use it and will need to sign in again before syncing.'**
+  String get deleteSignInUsedPlural;
+
+  /// No description provided for @useForAllRemotesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Use for all remotes?'**
+  String get useForAllRemotesTitle;
+
+  /// No description provided for @useForAllRemotesDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Use %s for every remote in this repository, or only %s?'**
+  String get useForAllRemotesDescription;
+
+  /// No description provided for @onlyRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'Only %s'**
+  String get onlyRemote;
+
+  /// No description provided for @allRemotes.
+  ///
+  /// In en, this message translates to:
+  /// **'All remotes'**
+  String get allRemotes;
+
+  /// No description provided for @authDetailAllRepos.
+  ///
+  /// In en, this message translates to:
+  /// **'All repos'**
+  String get authDetailAllRepos;
+
+  /// No description provided for @authDetailSelectedRepos.
+  ///
+  /// In en, this message translates to:
+  /// **'Selected repos'**
+  String get authDetailSelectedRepos;
+
+  /// No description provided for @authDetailAnySsh.
+  ///
+  /// In en, this message translates to:
+  /// **'Any SSH remote'**
+  String get authDetailAnySsh;
+
+  /// No description provided for @authDetailHttps.
+  ///
+  /// In en, this message translates to:
+  /// **'HTTPS remote'**
+  String get authDetailHttps;
+
+  /// No description provided for @commitSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Commits'**
+  String get commitSectionTitle;
+
+  /// No description provided for @authorTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Author'**
+  String get authorTitle;
+
+  /// No description provided for @authorSheetSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Used to identify you in commit history'**
+  String get authorSheetSubtitle;
+
+  /// No description provided for @syncMessageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync message'**
+  String get syncMessageTitle;
+
+  /// No description provided for @syncMessageSheetSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Commit message used when GitSync syncs changes'**
+  String get syncMessageSheetSubtitle;
+
+  /// No description provided for @syncMessageHelper.
+  ///
+  /// In en, this message translates to:
+  /// **'Use %s for the date and time'**
+  String get syncMessageHelper;
+
+  /// No description provided for @syncMessageTimeFormatHelper.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses standard datetime formatting syntax'**
+  String get syncMessageTimeFormatHelper;
+
+  /// No description provided for @defaultAuthorTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Default author'**
+  String get defaultAuthorTitle;
+
+  /// No description provided for @defaultSyncMessageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Default sync message'**
+  String get defaultSyncMessageTitle;
+
+  /// No description provided for @commitSigningTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Commit signing'**
+  String get commitSigningTitle;
+
+  /// No description provided for @commitSigningSheetSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign commits to verify your identity'**
+  String get commitSigningSheetSubtitle;
+
+  /// No description provided for @keyImportedDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Commits are signed with this key'**
+  String get keyImportedDescription;
+
+  /// No description provided for @authKeySigningDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Using your SSH auth key for commit signing'**
+  String get authKeySigningDescription;
+
+  /// No description provided for @noKeyImported.
+  ///
+  /// In en, this message translates to:
+  /// **'No key imported'**
+  String get noKeyImported;
+
+  /// No description provided for @authKeyInUse.
+  ///
+  /// In en, this message translates to:
+  /// **'Auth key in use'**
+  String get authKeyInUse;
+
+  /// No description provided for @statusOn.
+  ///
+  /// In en, this message translates to:
+  /// **'On'**
+  String get statusOn;
+
+  /// No description provided for @statusOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get statusOff;
+
+  /// No description provided for @importMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Import'**
+  String get importMode;
+
+  /// No description provided for @generateMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate'**
+  String get generateMode;
+
+  /// No description provided for @generateSigningKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate & upload'**
+  String get generateSigningKey;
+
+  /// No description provided for @replaceKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace key'**
+  String get replaceKey;
+
+  /// No description provided for @signingKeyGeneratedUploaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Signing key generated and uploaded'**
+  String get signingKeyGeneratedUploaded;
+
+  /// No description provided for @signingKeyUploadUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an OAuth sign-in to upload a signing key'**
+  String get signingKeyUploadUnavailable;
+
+  /// No description provided for @signingKeyUploadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not upload the signing key'**
+  String get signingKeyUploadFailed;
+
+  /// No description provided for @permissionsRequiredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Additional permissions required'**
+  String get permissionsRequiredTitle;
+
+  /// No description provided for @permissionsRequiredDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'This sign-in was created with an older version of GitSync. Reauthorize it to grant the permissions this feature needs.'**
+  String get permissionsRequiredDescription;
+
+  /// No description provided for @requiredPermissionsLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Required permissions'**
+  String get requiredPermissionsLabel;
+
+  /// No description provided for @reauthorize.
+  ///
+  /// In en, this message translates to:
+  /// **'Reauthorize'**
+  String get reauthorize;
+
+  /// No description provided for @generateKeyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate a new Ed25519 SSH key on this device and add it to %s for commit signing'**
+  String get generateKeyDescription;
+
+  /// No description provided for @generateKeyPassphraseHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave empty for no passphrase'**
+  String get generateKeyPassphraseHint;
+
+  /// No description provided for @authKeyToggleSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign commits with your SSH auth key. Supports Ed25519, ECDSA, and RSA.'**
+  String get authKeyToggleSubtitle;
+
+  /// No description provided for @commitSigningKeyTypes.
+  ///
+  /// In en, this message translates to:
+  /// **'OpenSSH private key. Supports Ed25519, ECDSA, and RSA. Passphrase is optional. PEM, DSA, and FIDO security keys are not supported.'**
+  String get commitSigningKeyTypes;
+
+  /// No description provided for @oauthFeaturesSection.
+  ///
+  /// In en, this message translates to:
+  /// **'OAuth features'**
+  String get oauthFeaturesSection;
+
+  /// No description provided for @postFooterTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Post footer'**
+  String get postFooterTitle;
+
+  /// No description provided for @postFooterSheetSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Appended to issues, comments, and pull requests you create'**
+  String get postFooterSheetSubtitle;
+
+  /// No description provided for @postFooterHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add text to append…'**
+  String get postFooterHint;
+
+  /// No description provided for @filesSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get filesSection;
+
+  /// No description provided for @gitIgnoreExcludeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'.gitignore & exclude'**
+  String get gitIgnoreExcludeTitle;
+
+  /// No description provided for @noPatterns.
+  ///
+  /// In en, this message translates to:
+  /// **'No patterns'**
+  String get noPatterns;
+
+  /// No description provided for @patternCountOne.
+  ///
+  /// In en, this message translates to:
+  /// **'%s pattern'**
+  String get patternCountOne;
+
+  /// No description provided for @patternCountMany.
+  ///
+  /// In en, this message translates to:
+  /// **'%s patterns'**
+  String get patternCountMany;
+
+  /// No description provided for @ignoreFilesSheetSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Files or folders to ignore for this repository'**
+  String get ignoreFilesSheetSubtitle;
+
+  /// No description provided for @ignoreAllDevicesDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Files or folders to ignore on all devices'**
+  String get ignoreAllDevicesDescription;
+
+  /// No description provided for @ignoreThisDeviceDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Files or folders to ignore on this device'**
+  String get ignoreThisDeviceDescription;
+
+  /// No description provided for @openInEditor.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in editor'**
+  String get openInEditor;
+
+  /// No description provided for @fileContentsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter file contents…'**
+  String get fileContentsHint;
+
+  /// No description provided for @untrackAllDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop tracking files, keep them on disk'**
+  String get untrackAllDescription;
+
+  /// No description provided for @untrackAllTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Untrack all files'**
+  String get untrackAllTitle;
+
+  /// No description provided for @untrackAllConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop tracking all files in this repository?'**
+  String get untrackAllConfirm;
+
+  /// No description provided for @untrackAllNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Files stay on disk, but Git will stop tracking them until you add them again.'**
+  String get untrackAllNote;
+
+  /// No description provided for @untrackedAllFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Untracked all files'**
+  String get untrackedAllFiles;
+
+  /// No description provided for @connectionSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection'**
+  String get connectionSection;
+
+  /// No description provided for @logsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Logs'**
+  String get logsTitle;
+
+  /// No description provided for @newer.
+  ///
+  /// In en, this message translates to:
+  /// **'Newer'**
+  String get newer;
+
+  /// No description provided for @older.
+  ///
+  /// In en, this message translates to:
+  /// **'Older'**
+  String get older;
+
+  /// No description provided for @logFilterShow.
+  ///
+  /// In en, this message translates to:
+  /// **'Show'**
+  String get logFilterShow;
+
+  /// No description provided for @logLevelErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Errors'**
+  String get logLevelErrors;
+
+  /// No description provided for @logLevelWarnings.
+  ///
+  /// In en, this message translates to:
+  /// **'Warnings'**
+  String get logLevelWarnings;
+
+  /// No description provided for @logLevelInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Info'**
+  String get logLevelInfo;
+
+  /// No description provided for @logLevelRoutine.
+  ///
+  /// In en, this message translates to:
+  /// **'Routine'**
+  String get logLevelRoutine;
+
+  /// No description provided for @logLevelDebug.
+  ///
+  /// In en, this message translates to:
+  /// **'Debug'**
+  String get logLevelDebug;
+
+  /// No description provided for @jumpToError.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump to error'**
+  String get jumpToError;
+
+  /// No description provided for @noLogEntries.
+  ///
+  /// In en, this message translates to:
+  /// **'No log entries'**
+  String get noLogEntries;
+
+  /// No description provided for @noMatchingLogEntries.
+  ///
+  /// In en, this message translates to:
+  /// **'No log entries match the current filters'**
+  String get noMatchingLogEntries;
+
+  /// No description provided for @queueLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Queue'**
+  String get queueLabel;
+
+  /// No description provided for @queueRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'Running'**
+  String get queueRunning;
+
+  /// No description provided for @queueQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued'**
+  String get queueQueued;
+
+  /// No description provided for @thisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'This device'**
+  String get thisDevice;
+
+  /// No description provided for @copyDeviceInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy device info'**
+  String get copyDeviceInfo;
+
+  /// No description provided for @deviceInfoCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Device info copied'**
+  String get deviceInfoCopied;
+
+  /// No description provided for @manualOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual only'**
+  String get manualOnly;
+
+  /// No description provided for @scheduledEvery.
+  ///
+  /// In en, this message translates to:
+  /// **'Every %s'**
+  String get scheduledEvery;
+
+  /// No description provided for @queueEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Queue empty'**
+  String get queueEmpty;
+
+  /// No description provided for @jumpToNextError.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump to next error'**
+  String get jumpToNextError;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
@@ -4980,7 +6236,7 @@ class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> 
   }
 
   @override
-  bool isSupported(Locale locale) => <String>['de', 'ar', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh'].contains(locale.languageCode);
+  bool isSupported(Locale locale) => <String>['de', 'ar', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'vi', 'zh'].contains(locale.languageCode);
 
   @override
   bool shouldReload(_AppLocalizationsDelegate old) => false;
@@ -5017,6 +6273,8 @@ AppLocalizations lookupAppLocalizations(Locale locale) {
       return AppLocalizationsPt();
     case 'ru':
       return AppLocalizationsRu();
+    case 'vi':
+      return AppLocalizationsVi();
     case 'zh':
       return AppLocalizationsZh();
   }

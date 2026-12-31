@@ -3,21 +3,21 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
-import 'package:GitSync/api/manager/auth/github_app_manager.dart';
+import 'package:GitSync/api/manager/auth/auth_profile_manager.dart';
 import 'package:GitSync/api/manager/settings_manager.dart';
 import 'package:GitSync/ui/component/button_setting.dart';
 import 'package:GitSync/ui/component/custom_showcase.dart';
+import 'package:GitSync/ui/component/remote_selector_button.dart';
+import 'package:GitSync/ui/component/repo_auth_button.dart';
+import 'package:GitSync/ui/dialog/repo_auth_flow.dart';
+import 'package:GitSync/ui/component/ui_labeled_field.dart';
+import 'package:GitSync/ui/component/ui_nav_bar.dart';
 import 'package:GitSync/ui/component/group_sync_settings.dart';
 import 'package:GitSync/ui/component/branch_selector.dart';
 import 'package:GitSync/ui/component/sync_loader.dart';
-import 'package:GitSync/ui/dialog/base_alert_dialog.dart';
 import 'package:GitSync/api/manager/storage.dart';
-import 'package:GitSync/ui/dialog/add_remote.dart' as AddRemoteDialog;
-import 'package:GitSync/ui/dialog/confirm_delete_remote.dart' as ConfirmDeleteRemoteDialog;
-import 'package:GitSync/ui/dialog/create_branch.dart' as CreateBranchDialog;
 import 'package:GitSync/ui/dialog/info_dialog.dart' as InfoDialog;
 import 'package:GitSync/ui/dialog/merge_conflict.dart' as MergeConflictDialog;
-import 'package:GitSync/ui/dialog/rename_remote.dart' as RenameRemoteDialog;
 import 'package:GitSync/ui/page/file_explorer.dart';
 import 'package:GitSync/ui/page/ai_features_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,7 +29,7 @@ import 'package:GitSync/ui/page/sync_settings_main.dart';
 import 'package:anchor_scroll_controller/anchor_scroll_controller.dart';
 import 'package:animated_reorderable_list/animated_reorderable_list.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:extended_text/extended_text.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -56,7 +56,6 @@ import '../gitsync_service.dart';
 import '../src/rust/api/git_manager.dart' as GitManagerRs;
 import '../src/rust/frb_generated.dart';
 import '../type/git_provider.dart';
-import '../ui/dialog/auth.dart' as AuthDialog;
 import '../ui/dialog/author_details_prompt.dart' as AuthorDetailsPromptDialog;
 import '../ui/dialog/add_container.dart' as AddContainerDialog;
 import '../ui/dialog/remove_container.dart' as RemoveContainerDialog;
@@ -67,6 +66,7 @@ import '../ui/dialog/force_push_pull.dart' as ForcePushPullDialog;
 import '../ui/dialog/manual_sync.dart' as ManualSyncDialog;
 import '../constant/dimens.dart';
 import '../global.dart';
+import 'package:GitSync/api/colour_provider.dart';
 import '../ui/component/commit_select_action_bar.dart';
 import '../ui/component/item_commit.dart';
 import '../ui/page/clone_repo_main.dart';
@@ -76,7 +76,6 @@ import 'package:GitSync/ui/component/showcase_feature_button.dart';
 import '../ui/page/settings_main.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'ui/dialog/confirm_reinstall_clear_data.dart' as ConfirmReinstallClearDataDialog;
-import 'ui/dialog/set_remote_url.dart' as SetRemoteUrlDialog;
 import 'package:GitSync/l10n/app_localizations.dart';
 
 const SET_AS_FOREGROUND = "setAsForeground";
@@ -108,6 +107,7 @@ Future<void> main() async {
       DartPluginRegistrant.ensureInitialized();
 
       if (!RustLib.instance.initialized) await RustLib.init();
+      await GitManager.initializeLibgit2();
       await GitManager.clearLocks();
       initAsync(() async {
         await gitSyncService.initialise(onServiceStart, callbackDispatcher);
@@ -119,6 +119,7 @@ Future<void> main() async {
       });
       initLogger("${(await getTemporaryDirectory()).path}/logs", maxFileCount: 50, maxFileLength: 1 * 1024 * 1024);
       await uiSettingsManager.reinit();
+      await AuthProfileManager.ensureMigrated();
       initAsync(() async => await premiumManager.init());
       final container = ProviderContainer();
 
@@ -169,6 +170,7 @@ Future<int> _resolveRepoIndex(Uri? uri, StorageKey<int> fallbackKey) async {
 Future<void> backgroundCallback(Uri? data) async {
   HomeWidget.setAppGroupId('group.ForceSyncWidget');
   if (!RustLib.instance.initialized) await RustLib.init();
+  await GitManager.initializeLibgit2();
 
   try {
     print(data.toString());
@@ -224,6 +226,7 @@ void callbackDispatcher() async {
   WidgetsFlutterBinding.ensureInitialized();
   DartPluginRegistrant.ensureInitialized();
   if (!RustLib.instance.initialized) await RustLib.init();
+  await GitManager.initializeLibgit2();
 
   Workmanager().executeTask((task, inputData) async {
     try {
@@ -306,6 +309,7 @@ void _onGitOp(
 void onServiceStart(ServiceInstance service) async {
   serviceInstance = service;
   if (!RustLib.instance.initialized) await RustLib.init();
+  await GitManager.initializeLibgit2();
   await GitManager.clearLocks();
 
   service.on("clearLocks").listen((event) async {
@@ -458,6 +462,7 @@ void onServiceStart(ServiceInstance service) async {
 
   _onGitOp(service, LogType.RecentCommits, (event) async {
     final result = await GitManager.getRecentCommits();
+    if (result == null) throw OperationNotExecuted();
     return {"result": result.map((item) => utf8.fuse(base64).encode(jsonEncode(item.toJson()))).toList()};
   });
 
@@ -506,7 +511,7 @@ void onServiceStart(ServiceInstance service) async {
 
   _onGitOp(service, LogType.SetRemoteUrl, (event) async {
     if (event == null) return null;
-    await GitManager.setRemoteUrl(event["newRemoteUrl"]);
+    await GitManager.setRemoteUrl(event["newRemoteUrl"], remoteName: event["remoteName"] as String);
     return null;
   });
 
@@ -627,22 +632,26 @@ void onServiceStart(ServiceInstance service) async {
   });
 
   _onGitOp(service, LogType.DiscardGitIndex, (event) async {
-    await GitManager.deleteGitIndex();
+    final repoIndex = int.tryParse(event?['repoman_repoIndex']?.toString() ?? '');
+    await GitManager.deleteGitIndex(repoIndex: repoIndex);
     return null;
   });
 
   _onGitOp(service, LogType.RecreateGitIndex, (event) async {
-    await GitManager.recreateGitIndex();
+    final repoIndex = int.tryParse(event?['repoman_repoIndex']?.toString() ?? '');
+    await GitManager.recreateGitIndex(repoIndex: repoIndex);
     return null;
   });
 
   _onGitOp(service, LogType.DiscardFetchHead, (event) async {
-    await GitManager.deleteFetchHead();
+    final repoIndex = int.tryParse(event?['repoman_repoIndex']?.toString() ?? '');
+    await GitManager.deleteFetchHead(repoIndex);
     return null;
   });
 
   _onGitOp(service, LogType.PruneCorruptedObjects, (event) async {
-    await GitManager.pruneCorruptedObjects();
+    final repoIndex = int.tryParse(event?['repoman_repoIndex']?.toString() ?? '');
+    await GitManager.pruneCorruptedObjects(repoIndex: repoIndex);
     return null;
   });
 
@@ -754,7 +763,7 @@ class _MyAppState extends State<MyApp> {
     HomeWidget.setAppGroupId('group.ForceSyncWidget');
     HomeWidget.registerInteractivityCallback(backgroundCallback);
     initAsync(() async {
-      colours.reloadTheme(context);
+      reloadTheme(context);
       setState(() {});
     });
     super.initState();
@@ -762,76 +771,84 @@ class _MyAppState extends State<MyApp> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder(
-      future: appLocale,
-      builder: (context, appLocaleSnapshot) => MaterialApp(
-        restorationScopeId: "root",
-        title: appName,
-        debugShowCheckedModeBanner: false,
-        localizationsDelegates: [LocaleNamesLocalizationsDelegate(), ...AppLocalizations.localizationsDelegates],
-        supportedLocales: AppLocalizations.supportedLocales,
-        locale: appLocaleSnapshot.data == null ? null : Locale(appLocaleSnapshot.data!),
-        initialRoute: "/",
-        localeResolutionCallback: (locale, supportedLocales) {
-          for (var supportedLocale in supportedLocales) {
-            if (supportedLocale.languageCode == locale?.languageCode) {
-              return supportedLocale;
+    return ValueListenableBuilder<bool>(
+      valueListenable: themeDarkMode,
+      builder: (context, darkMode, _) => FutureBuilder(
+        future: appLocale,
+        builder: (context, appLocaleSnapshot) => MaterialApp(
+          restorationScopeId: "root",
+          title: appName,
+          debugShowCheckedModeBanner: false,
+          localizationsDelegates: [LocaleNamesLocalizationsDelegate(), ...AppLocalizations.localizationsDelegates],
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: appLocaleSnapshot.data == null ? null : Locale(appLocaleSnapshot.data!),
+          initialRoute: "/",
+          localeResolutionCallback: (locale, supportedLocales) {
+            for (var supportedLocale in supportedLocales) {
+              if (supportedLocale.languageCode == locale?.languageCode) {
+                return supportedLocale;
+              }
             }
-          }
-          return const Locale('en');
-        },
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: colours.primaryDark),
-          useMaterial3: true,
-          textSelectionTheme: TextSelectionThemeData(
-            selectionHandleColor: colours.tertiaryInfo,
-            selectionColor: colours.secondaryInfo.withAlpha(100),
-            cursorColor: colours.secondaryInfo.withAlpha(150),
-          ),
-        ),
-        builder: (context, child) => Container(
-          color: colours.primaryDark,
-          child: SafeArea(
-            top: false,
-            child: Padding(padding: EdgeInsets.zero, child: child ?? SizedBox.shrink()),
-          ),
-        ),
-        home: ShowCaseWidget(
-          blurValue: 3,
-          enableAutoScroll: true,
-          builder: (context) {
-            t = AppLocalizations.of(context);
-            FlutterBackgroundService().invoke(
-              GitsyncService.UPDATE_SERVICE_STRINGS,
-              ServiceStrings(
-                syncStartPull: t.syncStartPull,
-                syncStartPush: t.syncStartPush,
-                syncNotRequired: t.syncNotRequired,
-                syncComplete: t.syncComplete,
-                syncInProgress: t.syncInProgress,
-                syncScheduled: t.syncScheduled,
-                detectingChanges: t.detectingChanges,
-                ongoingMergeConflict: t.ongoingMergeConflict,
-                networkStallRetry: t.networkStallRetry,
-                networkUnavailableRetry: t.networkUnavailableRetry,
-                networkStallManual: t.networkStallManual,
-                networkUnavailableManual: t.networkUnavailableManual,
-                networkRetryComplete: t.networkRetryComplete,
-              ).toMap(),
-            );
-            return MyHomePage(
-              title: appName,
-              reloadLocale: () async {
-                appLocale = repoManager.getStringNullable(StorageKey.repoman_appLocale);
-                if (mounted) setState(() {});
-              },
-            );
+            return const Locale('en');
           },
+          theme: buildTheme(const Colours(darkMode: false)),
+          darkTheme: buildTheme(const Colours(darkMode: true)),
+          themeMode: darkMode ? ThemeMode.dark : ThemeMode.light,
+          themeAnimationDuration: Duration.zero,
+          builder: (context, child) => Container(
+            color: context.colours.primaryDark,
+            child: SafeArea(
+              top: false,
+              child: Padding(padding: EdgeInsets.zero, child: child ?? SizedBox.shrink()),
+            ),
+          ),
+          home: ShowCaseWidget(
+            blurValue: 3,
+            enableAutoScroll: true,
+            builder: (context) {
+              FlutterBackgroundService().invoke(
+                GitsyncService.UPDATE_SERVICE_STRINGS,
+                ServiceStrings(
+                  syncStartPull: context.t.syncStartPull,
+                  syncStartPush: context.t.syncStartPush,
+                  syncNotRequired: context.t.syncNotRequired,
+                  syncComplete: context.t.syncComplete,
+                  syncInProgress: context.t.syncInProgress,
+                  syncScheduled: context.t.syncScheduled,
+                  detectingChanges: context.t.detectingChanges,
+                  ongoingMergeConflict: context.t.ongoingMergeConflict,
+                  networkStallRetry: context.t.networkStallRetry,
+                  networkUnavailableRetry: context.t.networkUnavailableRetry,
+                  networkStallManual: context.t.networkStallManual,
+                  networkUnavailableManual: context.t.networkUnavailableManual,
+                  networkRetryComplete: context.t.networkRetryComplete,
+                ).toMap(),
+              );
+              return MyHomePage(
+                title: appName,
+                reloadLocale: () async {
+                  appLocale = repoManager.getStringNullable(StorageKey.repoman_appLocale);
+                  if (mounted) setState(() {});
+                },
+              );
+            },
+          ),
         ),
       ),
     );
   }
 }
+
+ThemeData buildTheme(Colours colours) => ThemeData(
+  colorScheme: ColorScheme.fromSeed(seedColor: colours.primaryDark),
+  useMaterial3: true,
+  textSelectionTheme: TextSelectionThemeData(
+    selectionHandleColor: colours.tertiaryInfo,
+    selectionColor: colours.secondaryInfo.withAlpha(100),
+    cursorColor: colours.secondaryInfo.withAlpha(150),
+  ),
+  extensions: [colours],
+);
 
 class MyHomePage extends ConsumerStatefulWidget {
   const MyHomePage({super.key, required this.title, required this.reloadLocale});
@@ -884,12 +901,10 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
   );
 
   Future<void> _openSettingsMain({bool showcaseAuthorDetails = false}) async {
-    await _homeNavigatorKey.currentState?.push<String?>(
-      createSettingsMainRoute(_homeNavigatorKey.currentContext!, {
-        "showcaseAuthorDetails": showcaseAuthorDetails,
-        "openGlobalSettings": () => _restorableGlobalSettings.present({}),
-      }),
-    );
+    await Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push<String?>(createSettingsMainRoute(context, {"showcaseAuthorDetails": showcaseAuthorDetails}));
     reloadAll();
   }
 
@@ -973,16 +988,9 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
               await runGitOperation(LogType.CheckoutBranch, (event) => event, {"branchName": newBranch});
               await reloadAll();
             },
-            onCreateBranch: () {
-              CreateBranchDialog.showDialog(
-                context,
-                ref.read(branchNameProvider).valueOrNull,
-                (ref.read(branchNamesProvider).valueOrNull ?? {}).keys.toList(),
-                (branchNameValue, basedOn) async {
-                  await runGitOperation(LogType.CreateBranch, (event) => event, {"branchName": branchNameValue, "basedOn": basedOn});
-                  await syncOptionCompletionCallback();
-                },
-              );
+            onCreateBranch: (branchNameValue, basedOn) async {
+              await runGitOperation(LogType.CreateBranch, (event) => event, {"branchName": branchNameValue, "basedOn": basedOn});
+              await syncOptionCompletionCallback();
             },
             onRenameBranch: (oldName, newName) async {
               await runGitOperation(LogType.RenameBranch, (event) => event, {"oldName": oldName, "newName": newName});
@@ -1012,20 +1020,40 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
         });
   }
 
+  Future<void> _selectDirectory() async {
+    String? selectedDirectory;
+    if (await requestStoragePerm()) {
+      selectedDirectory = await pickDirectory();
+    }
+    if (selectedDirectory == null) return;
+
+    if (!mounted) return;
+    final isRepo = await validateOrInitGitDir(context, selectedDirectory);
+    if (!isRepo) return;
+
+    if (!mounted) return;
+    await setGitDirPathGetSubmodules(context, selectedDirectory, ref);
+    await reloadAll();
+  }
+
   Future<void> reloadAll() async {
     final token = ++_reloadToken;
     aiChatService.switchToRepo();
-    await colours.reloadTheme(context);
+    await reloadTheme(context);
     if (token != _reloadToken) return;
     if (mounted) setState(() {});
-    ref.read(branchNameProvider.notifier).refresh();
-    ref.read(remoteUrlLinkProvider.notifier).refresh();
-    ref.read(listRemotesProvider.notifier).refresh();
-    ref.read(branchNamesProvider.notifier).refresh();
-    ref.read(conflictingFilesProvider.notifier).refresh();
-    await ref.read(recentCommitsProvider.notifier).refresh();
-    await ref.read(recommendedActionProvider.notifier).refresh();
-    await ref.read(recentCommitsProvider.notifier).loadDiffStats();
+    final hasGitDirPath = (await uiSettingsManager.getString(StorageKey.setman_gitDirPath)).isNotEmpty;
+    if (token != _reloadToken) return;
+    if (hasGitDirPath) {
+      ref.read(branchNameProvider.notifier).refresh();
+      ref.read(remoteUrlLinkProvider.notifier).refresh();
+      ref.read(listRemotesProvider.notifier).refresh();
+      ref.read(branchNamesProvider.notifier).refresh();
+      ref.read(conflictingFilesProvider.notifier).refresh();
+      await ref.read(recentCommitsProvider.notifier).refresh();
+      await ref.read(recommendedActionProvider.notifier).refresh();
+      await ref.read(recentCommitsProvider.notifier).loadDiffStats();
+    }
     ref.invalidate(syncMessageEnabledProvider);
     ref.invalidate(lastSyncMethodProvider);
     ref.invalidate(clientModeEnabledProvider);
@@ -1041,61 +1069,10 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
     ref.invalidate(featureCountsProvider);
     ref.invalidate(gitDirPathProvider);
     ref.invalidate(remoteNameProvider);
-    ref.read(submodulePathsProvider.notifier).refresh();
+    if (hasGitDirPath) ref.read(submodulePathsProvider.notifier).refresh();
     if (token != _reloadToken) return;
     if (mounted) setState(() {});
   }
-
-  static List<((String, Widget), Future<void> Function(BuildContext context, (String, String)? remote), bool enabled)> remoteEllipsisActions(
-    int remoteCount,
-  ) => [
-    (
-      (t.launchInBrowser, FaIcon(FontAwesomeIcons.squareArrowUpRight, color: colours.primaryPositive, size: textMD)),
-      (BuildContext context, (String, String)? remote) async => remote == null ? null : await launchUrl(Uri.parse(remote.$2)),
-      true,
-    ),
-    (
-      (t.modifyRemoteUrl, FaIcon(FontAwesomeIcons.squarePen, color: colours.tertiaryInfo, size: textMD)),
-      (BuildContext context, (String, String)? remote) async {
-        await SetRemoteUrlDialog.showDialog(
-          context,
-          remote?.$1,
-          (newRemoteUrl) async => await runGitOperation(LogType.SetRemoteUrl, (event) => event, {"newRemoteUrl": newRemoteUrl}),
-        );
-      },
-      true,
-    ),
-    (
-      (t.renameRemote, FaIcon(FontAwesomeIcons.penToSquare, color: colours.tertiaryInfo, size: textMD)),
-      (BuildContext context, (String, String)? remote) async {
-        if (remote == null) return;
-        final currentRemoteName = await uiSettingsManager.getRemote();
-        await RenameRemoteDialog.showDialog(context, currentRemoteName, (newName) async {
-          await runGitOperation(LogType.RenameRemote, (event) => event, {"oldName": currentRemoteName, "newName": newName});
-          await uiSettingsManager.setStringNullable(StorageKey.setman_remote, newName);
-        });
-      },
-      true,
-    ),
-    (
-      (t.deleteRemote, FaIcon(FontAwesomeIcons.trashCan, color: remoteCount > 1 ? colours.tertiaryNegative : colours.tertiaryLight, size: textMD)),
-      (BuildContext context, (String, String)? remote) async {
-        if (remote == null) return;
-        final currentRemoteName = await uiSettingsManager.getRemote();
-        await ConfirmDeleteRemoteDialog.showDialog(context, currentRemoteName, () async {
-          await runGitOperation(LogType.DeleteRemote, (event) => event, {"name": currentRemoteName});
-          final remainingRemotes = await runGitOperation<List<String>>(
-            LogType.ListRemotes,
-            (event) => (event?["result"] as List?)?.map<String>((r) => "$r").toList() ?? <String>[],
-          );
-          if (remainingRemotes.isNotEmpty) {
-            await uiSettingsManager.setStringNullable(StorageKey.setman_remote, remainingRemotes.first);
-          }
-        });
-      },
-      remoteCount > 1,
-    ),
-  ];
 
   Future<void> syncOptionCompletionCallback([event]) async {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -1216,11 +1193,6 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
       }
     });
 
-    quickActions.setShortcutItems(<ShortcutItem>[
-      ShortcutItem(type: GitsyncService.FORCE_SYNC, localizedTitle: t.syncNow, icon: "sync_now"),
-      ShortcutItem(type: GitsyncService.MANUAL_SYNC, localizedTitle: t.manualSync, icon: "manual_sync"),
-    ]);
-
     initAsync(() async {
       final provider = await repoManager.getStringNullable(StorageKey.repoman_aiProvider);
       final apiKey = await repoManager.getStringNullable(StorageKey.repoman_aiApiKey);
@@ -1339,6 +1311,10 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    const QuickActions().setShortcutItems(<ShortcutItem>[
+      ShortcutItem(type: GitsyncService.FORCE_SYNC, localizedTitle: context.t.syncNow, icon: "sync_now"),
+      ShortcutItem(type: GitsyncService.MANUAL_SYNC, localizedTitle: context.t.manualSync, icon: "manual_sync"),
+    ]);
   }
 
   Future<void> completeUiGuideShowcase(bool initialClientModeEnabled) async {
@@ -1388,13 +1364,13 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
     if (recommendedActionValue != null && recommendedActionValue >= 0) {
       if (ref.read(clientModeEnabledProvider).valueOrNull ?? false) {
         return [
-          sprintf(t.fetchRemote, [ref.read(remoteNameProvider).valueOrNull ?? "origin"]),
-          t.pullChanges,
-          t.stageAndCommit,
-          t.pushChanges,
+          sprintf(context.t.fetchRemote, [ref.read(remoteNameProvider).valueOrNull ?? "origin"]),
+          context.t.pullChanges,
+          context.t.stageAndCommit,
+          context.t.pushChanges,
         ][recommendedActionValue];
       }
-      return t.syncNow;
+      return context.t.syncNow;
     }
     return ref.read(lastSyncMethodProvider).valueOrNull ?? "";
   }
@@ -1411,7 +1387,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
     if (hasConflicts) {
       return {
         if (!noRemotes && clientModeEnabled)
-          t.forcePush: (
+          context.t.forcePush: (
             FontAwesomeIcons.anglesUp,
             () async {
               ConfirmForcePushPullDialog.showDialog(context, push: true, () async {
@@ -1423,7 +1399,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
             },
           ),
         if (!noRemotes && clientModeEnabled)
-          t.forcePull: (
+          context.t.forcePull: (
             FontAwesomeIcons.anglesDown,
             () async {
               ConfirmForcePushPullDialog.showDialog(context, () async {
@@ -1435,7 +1411,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
             },
           ),
         if (!noRemotes && !clientModeEnabled)
-          t.uploadAndOverwrite: (
+          context.t.uploadAndOverwrite: (
             FontAwesomeIcons.anglesUp,
             () async {
               ConfirmForcePushPullDialog.showDialog(context, push: true, () async {
@@ -1447,7 +1423,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
             },
           ),
         if (!noRemotes && !clientModeEnabled)
-          t.downloadAndOverwrite: (
+          context.t.downloadAndOverwrite: (
             FontAwesomeIcons.anglesDown,
             () async {
               ConfirmForcePushPullDialog.showDialog(context, () async {
@@ -1463,7 +1439,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
 
     return {
       if (!noRemotes)
-        clientModeEnabled ? t.syncAllChanges : t.syncNow: (
+        clientModeEnabled ? context.t.syncAllChanges : context.t.syncNow: (
           FontAwesomeIcons.solidCircleDown,
           () async {
             final currentBranch = ref.read(branchNameProvider).valueOrNull;
@@ -1477,11 +1453,11 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                   children: [
                     SizedBox(height: spaceMD),
                     ButtonSetting(
-                      text: t.reportABug,
+                      text: context.t.reportABug,
                       icon: FontAwesomeIcons.bug,
-                      textColor: colours.primaryDark,
-                      iconColor: colours.primaryDark,
-                      buttonColor: colours.tertiaryNegative,
+                      textColor: context.colours.primaryDark,
+                      iconColor: context.colours.primaryDark,
+                      buttonColor: context.colours.tertiaryNegative,
                       onPressed: () async {
                         await Logger.reportIssue(context, From.SYNC_DURING_DETACHED_HEAD);
                       },
@@ -1495,7 +1471,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!clientModeEnabled)
-        t.manualSync: (
+        context.t.manualSync: (
           FontAwesomeIcons.barsStaggered,
           () async {
             await ManualSyncDialog.showDialog(context, hasRemotes: (ref.read(listRemotesProvider).valueOrNull ?? []).isNotEmpty);
@@ -1503,7 +1479,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && dirPath != null && clientModeEnabled && submodulePaths.isNotEmpty)
-        t.updateSubmodules: (
+        context.t.updateSubmodules: (
           FontAwesomeIcons.solidSquareCaretDown,
           () async {
             await runGitOperation(LogType.UpdateSubmodules, (event) => event);
@@ -1511,7 +1487,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && clientModeEnabled)
-        sprintf(t.fetchRemote, [remoteName]): (
+        sprintf(context.t.fetchRemote, [remoteName]): (
           FontAwesomeIcons.caretDown,
           () async {
             await runGitOperation(LogType.FetchRemote, (event) => event);
@@ -1522,9 +1498,10 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && !clientModeEnabled)
-        t.downloadChanges: (
+        context.t.downloadChanges: (
           FontAwesomeIcons.angleDown,
           () async {
+            final t = context.t;
             final result = await runGitOperation(LogType.DownloadChanges, (event) => event, {"repomanRepoindex": repomanRepoindex});
             FlutterBackgroundService().on("downloadChanges-syncCallback").first.then((_) async {
               if (ref.read(syncMessageEnabledProvider).valueOrNull ?? false) {
@@ -1552,7 +1529,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && clientModeEnabled)
-        t.pullChanges: (
+        context.t.pullChanges: (
           FontAwesomeIcons.angleDown,
           () async {
             await runGitOperation(LogType.PullFromRepo, (event) => event);
@@ -1563,7 +1540,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (clientModeEnabled)
-        t.stageAndCommit: (
+        context.t.stageAndCommit: (
           FontAwesomeIcons.barsStaggered,
           () async {
             final committed = await ManualSyncDialog.showDialog(context, hasRemotes: (ref.read(listRemotesProvider).valueOrNull ?? []).isNotEmpty);
@@ -1574,9 +1551,10 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && !clientModeEnabled)
-        t.uploadChanges: (
+        context.t.uploadChanges: (
           FontAwesomeIcons.angleUp,
           () async {
+            final t = context.t;
             final result = await runGitOperation(LogType.UploadChanges, (event) => event, {"repomanRepoindex": repomanRepoindex});
             FlutterBackgroundService().on("uploadChanges-syncCallback").first.then((_) async {
               if (ref.read(syncMessageEnabledProvider).valueOrNull ?? false) {
@@ -1597,7 +1575,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && clientModeEnabled)
-        t.pushChanges: (
+        context.t.pushChanges: (
           FontAwesomeIcons.angleUp,
           () async {
             await runGitOperation(LogType.PushToRepo, (event) => event);
@@ -1608,7 +1586,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && !clientModeEnabled)
-        t.uploadAndOverwrite: (
+        context.t.uploadAndOverwrite: (
           FontAwesomeIcons.anglesUp,
           () async {
             ConfirmForcePushPullDialog.showDialog(context, push: true, () async {
@@ -1620,7 +1598,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && !clientModeEnabled)
-        t.downloadAndOverwrite: (
+        context.t.downloadAndOverwrite: (
           FontAwesomeIcons.anglesDown,
           () async {
             ConfirmForcePushPullDialog.showDialog(context, () async {
@@ -1632,7 +1610,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && clientModeEnabled)
-        t.forcePush: (
+        context.t.forcePush: (
           FontAwesomeIcons.anglesUp,
           () async {
             ConfirmForcePushPullDialog.showDialog(context, push: true, () async {
@@ -1644,7 +1622,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
           },
         ),
       if (!noRemotes && clientModeEnabled)
-        t.forcePull: (
+        context.t.forcePull: (
           FontAwesomeIcons.anglesDown,
           () async {
             ConfirmForcePushPullDialog.showDialog(context, () async {
@@ -1665,7 +1643,6 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
 
     mergeConflictVisible.dispose();
 
-    premiumManager.dispose();
     _pulseController.dispose();
     _commitSelectMode.dispose();
     _commitSelectedShas.dispose();
@@ -1721,46 +1698,41 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
     } catch (e) {}
   }
 
-  Future<void> showAuthDialog([Function(BaseAlertDialog dialog, {bool cancelable})? showDialog]) async {
-    if (AuthDialog.authDialogKey.currentContext != null) {
-      Navigator.of(context).canPop() ? Navigator.pop(context) : null;
-    }
-
-    return AuthDialog.showDialog(context, () async {
-      await reloadAll();
-      // After auth, offer remote creation if current repo has no remotes
-      final gitDirPath = await uiSettingsManager.getGitDirPath();
-      if (gitDirPath?.$1 != null) {
-        final remotes = await GitManager.listRemotes(null, 3);
-        if (remotes.isEmpty) {
-          final provider = await uiSettingsManager.getGitProvider();
-          if (provider.isOAuthProvider) {
-            await offerCreateRemoteForExistingRepo(context, gitDirPath!.$1);
-            await reloadAll();
-          }
+  Future<void> _onAuthChanged() async {
+    await reloadAll();
+    if (!mounted) return;
+    final gitDirPath = await uiSettingsManager.getGitDirPath();
+    if (gitDirPath?.$1 != null) {
+      final remotes = await GitManager.listRemotes(null, 3);
+      if (remotes.isEmpty) {
+        final provider = await uiSettingsManager.getGitProvider();
+        if (provider.isOAuthProvider && mounted) {
+          await offerCreateRemoteForExistingRepo(context, gitDirPath!.$1);
+          await reloadAll();
         }
       }
-      if ((await uiSettingsManager.getAuthorEmail()).isEmpty || (await uiSettingsManager.getAuthorName()).isEmpty) {
-        await AuthorDetailsPromptDialog.showDialog(
-          context,
-          () async {
-            await _openSettingsMain(showcaseAuthorDetails: true);
-            if (gitDirPath?.$1 == null) {
-              await showCloneRepoPage();
-            }
-          },
-          () async {
-            if (gitDirPath?.$1 == null) {
-              await showCloneRepoPage();
-            }
-          },
-        );
-        return;
-      }
-      if (gitDirPath?.$1 == null) {
-        await showCloneRepoPage();
-      }
-    });
+    }
+    if (!mounted) return;
+    if ((await uiSettingsManager.getAuthorEmail()).isEmpty || (await uiSettingsManager.getAuthorName()).isEmpty) {
+      await AuthorDetailsPromptDialog.showDialog(
+        context,
+        () async {
+          await _openSettingsMain(showcaseAuthorDetails: true);
+          if (gitDirPath?.$1 == null) {
+            await showCloneRepoPage();
+          }
+        },
+        () async {
+          if (gitDirPath?.$1 == null) {
+            await showCloneRepoPage();
+          }
+        },
+      );
+      return;
+    }
+    if (gitDirPath?.$1 == null) {
+      await showCloneRepoPage();
+    }
   }
 
   Future<void> showCloneRepoPage() async {
@@ -1775,16 +1747,16 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
         final path = gitDirPathAsync.valueOrNull?.$2;
         if (path == null) {
           return Container(
-            color: colours.primaryDark,
+            color: context.colours.primaryDark,
             child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  FaIcon(FontAwesomeIcons.solidFolderOpen, color: colours.secondaryLight, size: spaceXL),
+                  FaIcon(FontAwesomeIcons.solidFolderOpen, color: context.colours.secondaryLight, size: spaceXL),
                   SizedBox(height: spaceMD),
                   Text(
-                    t.noRepoSetup,
-                    style: TextStyle(color: colours.secondaryLight, fontSize: textLG),
+                    context.t.noRepoSetup,
+                    style: TextStyle(color: context.colours.secondaryLight, fontSize: textLG),
                   ),
                   SizedBox(height: spaceLG),
                   TextButton.icon(
@@ -1802,19 +1774,19 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                       await reloadAll();
                     },
                     style: ButtonStyle(
-                      backgroundColor: WidgetStatePropertyAll(colours.secondaryDark),
+                      backgroundColor: WidgetStatePropertyAll(context.colours.secondaryDark),
                       padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceSM)),
                       shape: WidgetStatePropertyAll(
                         RoundedRectangleBorder(
                           borderRadius: BorderRadius.all(cornerRadiusMD),
-                          side: BorderSide(color: colours.tertiaryDark),
+                          side: BorderSide(color: context.colours.tertiaryDark),
                         ),
                       ),
                     ),
-                    icon: FaIcon(FontAwesomeIcons.folderOpen, color: colours.tertiaryInfo, size: textMD),
+                    icon: FaIcon(FontAwesomeIcons.folderOpen, color: context.colours.tertiaryInfo, size: textMD),
                     label: Text(
-                      t.selectDirLabel.toUpperCase(),
-                      style: TextStyle(color: colours.primaryLight, fontSize: textMD, fontWeight: FontWeight.bold),
+                      context.t.selectDirLabel.toUpperCase(),
+                      style: TextStyle(color: context.colours.primaryLight, fontSize: textMD, fontWeight: FontWeight.bold),
                     ),
                   ),
                 ],
@@ -1899,7 +1871,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
     return Stack(
       children: [
         Scaffold(
-          backgroundColor: colours.primaryDark,
+          backgroundColor: context.colours.primaryDark,
+          extendBody: true,
           appBar: AppBar(
             backgroundColor: Colors.transparent,
             foregroundColor: Colors.transparent,
@@ -1907,8 +1880,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
             centerTitle: false,
             actionsPadding: EdgeInsets.only(bottom: spaceXXS),
             systemOverlayStyle: SystemUiOverlayStyle(
-              statusBarColor: colours.primaryDark,
-              systemNavigationBarColor: colours.primaryDark,
+              statusBarColor: context.colours.primaryDark,
+              systemNavigationBarColor: context.colours.primaryDark,
               statusBarIconBrightness: Brightness.light,
               systemNavigationBarIconBrightness: Brightness.light,
             ),
@@ -1938,7 +1911,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                 child: Text(
                   widget.title,
                   textAlign: TextAlign.right,
-                  style: TextStyle(color: colours.primaryLight, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: context.colours.primaryLight, fontWeight: FontWeight.bold),
                 ),
               ),
             ),
@@ -1947,12 +1920,12 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                 globalKey: _globalSettingsKey,
                 cornerRadius: cornerRadiusMax,
                 richContent: ShowcaseTooltipContent(
-                  title: t.showcaseGlobalSettingsTitle,
-                  subtitle: t.showcaseGlobalSettingsSubtitle,
+                  title: context.t.showcaseGlobalSettingsTitle,
+                  subtitle: context.t.showcaseGlobalSettingsSubtitle,
                   featureRows: [
-                    ShowcaseFeatureRow(icon: FontAwesomeIcons.sliders, text: t.showcaseGlobalSettingsFeatureTheme),
-                    ShowcaseFeatureRow(icon: FontAwesomeIcons.solidFloppyDisk, text: t.showcaseGlobalSettingsFeatureBackup),
-                    ShowcaseFeatureRow(icon: FontAwesomeIcons.chalkboardUser, text: t.showcaseGlobalSettingsFeatureSetup),
+                    ShowcaseFeatureRow(icon: FontAwesomeIcons.sliders, text: context.t.showcaseGlobalSettingsFeatureTheme),
+                    ShowcaseFeatureRow(icon: FontAwesomeIcons.solidFloppyDisk, text: context.t.showcaseGlobalSettingsFeatureBackup),
+                    ShowcaseFeatureRow(icon: FontAwesomeIcons.chalkboardUser, text: context.t.showcaseGlobalSettingsFeatureSetup),
                   ],
                 ),
                 child: IconButton(
@@ -1960,7 +1933,12 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                   style: ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                   constraints: BoxConstraints(),
                   onPressed: () => _restorableGlobalSettings.present({}),
-                  icon: FaIcon(FontAwesomeIcons.gear, color: colours.tertiaryDark, size: spaceMD + 7, semanticLabel: t.globalSettings),
+                  icon: FaIcon(
+                    FontAwesomeIcons.gear,
+                    color: context.colours.tertiaryDark,
+                    size: spaceMD + 7,
+                    semanticLabel: context.t.globalSettings,
+                  ),
                 ),
               ),
               SizedBox(width: spaceSM),
@@ -1970,22 +1948,22 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                 globalKey: _addMoreKey,
                 cornerRadius: cornerRadiusMax,
                 richContent: ShowcaseTooltipContent(
-                  title: t.showcaseAddMoreTitle,
-                  subtitle: t.showcaseAddMoreSubtitle,
+                  title: context.t.showcaseAddMoreTitle,
+                  subtitle: context.t.showcaseAddMoreSubtitle,
                   featureRows: [
-                    ShowcaseFeatureRow(icon: FontAwesomeIcons.solidFolderOpen, text: t.showcaseAddMoreFeatureSwitch),
-                    ShowcaseFeatureRow(icon: FontAwesomeIcons.squarePen, text: t.showcaseAddMoreFeatureManage),
-                    ShowcaseFeatureRow(icon: FontAwesomeIcons.solidGem, text: t.showcaseAddMoreFeaturePremium),
+                    ShowcaseFeatureRow(icon: FontAwesomeIcons.solidFolderOpen, text: context.t.showcaseAddMoreFeatureSwitch),
+                    ShowcaseFeatureRow(icon: FontAwesomeIcons.squarePen, text: context.t.showcaseAddMoreFeatureManage),
+                    ShowcaseFeatureRow(icon: FontAwesomeIcons.solidGem, text: context.t.showcaseAddMoreFeaturePremium),
                   ],
                 ),
                 customTooltipActions: [
                   TooltipActionButton(
-                    backgroundColor: colours.secondaryInfo,
-                    textStyle: TextStyle(fontWeight: FontWeight.bold, fontSize: textSM, color: colours.primaryLight),
+                    backgroundColor: context.colours.secondaryInfo,
+                    textStyle: TextStyle(fontWeight: FontWeight.bold, fontSize: textSM, color: context.colours.primaryLight),
                     leadIcon: ActionButtonIcon(
-                      icon: FaIcon(FontAwesomeIcons.solidFileLines, color: colours.primaryLight, size: textSM),
+                      icon: FaIcon(FontAwesomeIcons.solidFileLines, color: context.colours.primaryLight, size: textSM),
                     ),
-                    name: t.learnMore.toUpperCase(),
+                    name: context.t.learnMore.toUpperCase(),
                     onTap: () => launchUrl(Uri.parse(premiumDocsLink)),
                     type: null,
                     borderRadius: BorderRadius.all(cornerRadiusMD),
@@ -1996,7 +1974,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                   provider: repoNamesProvider,
                   builder: (context, repoNamesAsync) => Container(
                     padding: EdgeInsets.zero,
-                    decoration: BoxDecoration(color: colours.tertiaryDark, borderRadius: BorderRadius.all(cornerRadiusMax)),
+                    decoration: BoxDecoration(color: context.colours.tertiaryDark, borderRadius: BorderRadius.all(cornerRadiusMax)),
                     child: ProviderBuilder<int>(
                       provider: repoIndexProvider,
                       builder: (context, repoIndexAsync) => repoNamesAsync.valueOrNull == null
@@ -2058,8 +2036,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                     : FontAwesomeIcons.ellipsis)
                                               : FontAwesomeIcons.solidGem,
                                           color: repoNamesAsync.valueOrNull!.length == 1 || repoSettingsExpanded
-                                              ? colours.tertiaryPositive
-                                              : colours.secondaryLight,
+                                              ? context.colours.tertiaryPositive
+                                              : context.colours.secondaryLight,
                                           size: textLG,
                                         ),
                                       ),
@@ -2068,8 +2046,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                           : Padding(
                                               padding: EdgeInsets.only(left: spaceSM),
                                               child: Text(
-                                                t.addMore.toUpperCase(),
-                                                style: TextStyle(color: colours.primaryLight, fontSize: textSM, fontWeight: FontWeight.w900),
+                                                context.t.addMore.toUpperCase(),
+                                                style: TextStyle(color: context.colours.primaryLight, fontSize: textSM, fontWeight: FontWeight.w900),
                                               ),
                                             ),
                                     ],
@@ -2113,7 +2091,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                 await reloadAll();
                                               });
                                             },
-                                            icon: FaIcon(FontAwesomeIcons.solidSquareMinus, color: colours.tertiaryNegative, size: textLG),
+                                            icon: FaIcon(FontAwesomeIcons.solidSquareMinus, color: context.colours.tertiaryNegative, size: textLG),
                                           ),
                                           IconButton(
                                             style: ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
@@ -2131,8 +2109,14 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                   if (text.isEmpty) return;
 
                                                   final repomanReponames = await repoManager.getStringList(StorageKey.repoman_repoNames);
+                                                  final repomanRepoindex = await repoManager.getInt(StorageKey.repoman_repoIndex);
+
+                                                  if (repomanReponames[repomanRepoindex] != text && repomanReponames.contains(text)) {
+                                                    text = "${text}_alt";
+                                                  }
+
                                                   await uiSettingsManager.renameNamespace(text);
-                                                  repomanReponames[await repoManager.getInt(StorageKey.repoman_repoIndex)] = text;
+                                                  repomanReponames[repomanRepoindex] = text;
 
                                                   await repoManager.setStringList(StorageKey.repoman_repoNames, repomanReponames);
 
@@ -2140,7 +2124,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                 },
                                               );
                                             },
-                                            icon: FaIcon(FontAwesomeIcons.squarePen, color: colours.tertiaryInfo, size: textLG),
+                                            icon: FaIcon(FontAwesomeIcons.squarePen, color: context.colours.tertiaryInfo, size: textLG),
                                           ),
                                         ],
                                       )
@@ -2154,13 +2138,13 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                           padding: EdgeInsets.zero,
                                           icon: Padding(
                                             padding: EdgeInsets.symmetric(horizontal: spaceSM),
-                                            child: FaIcon(FontAwesomeIcons.caretDown, color: colours.secondaryLight, size: textSM),
+                                            child: FaIcon(FontAwesomeIcons.caretDown, color: context.colours.secondaryLight, size: textSM),
                                           ),
                                           value: repoIndexAsync.valueOrNull ?? 0,
-                                          style: TextStyle(color: colours.tertiaryLight, fontWeight: FontWeight.w900, fontSize: textMD),
+                                          style: TextStyle(color: context.colours.tertiaryLight, fontWeight: FontWeight.w900, fontSize: textMD),
                                           isDense: true,
                                           underline: const SizedBox.shrink(),
-                                          dropdownColor: colours.secondaryDark,
+                                          dropdownColor: context.colours.secondaryDark,
                                           onChanged: (value) async {
                                             if (value == null) return;
                                             await repoManager.setInt(StorageKey.repoman_repoIndex, value);
@@ -2173,7 +2157,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                               constraints: BoxConstraints(maxWidth: spaceXXL + spaceLG),
                                               child: Text(
                                                 repoNamesAsync.valueOrNull![index].toUpperCase(),
-                                                style: TextStyle(fontSize: textXS, color: colours.primaryLight),
+                                                style: TextStyle(fontSize: textXS, color: context.colours.primaryLight),
                                                 overflow: TextOverflow.ellipsis,
                                               ),
                                             ),
@@ -2184,7 +2168,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                               value: index,
                                               child: Text(
                                                 repoNamesAsync.valueOrNull![index].toUpperCase(),
-                                                style: TextStyle(fontSize: textXS, color: colours.primaryLight),
+                                                style: TextStyle(fontSize: textXS, color: context.colours.primaryLight),
                                               ),
                                             ),
                                           ),
@@ -2230,7 +2214,15 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                           },
                           child: child!,
                         ),
-                        child: AiFeaturesPage(),
+                        child: Builder(
+                          builder: (context) {
+                            final media = MediaQuery.of(context);
+                            return MediaQuery(
+                              data: media.copyWith(padding: media.padding.copyWith(bottom: media.padding.bottom + spaceXXL + spaceMD)),
+                              child: AiFeaturesPage(),
+                            );
+                          },
+                        ),
                       ),
                     ),
                   _KeepAlivePage(
@@ -2278,7 +2270,9 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                     padding: EdgeInsets.only(
                                       left: spaceMD,
                                       right: spaceMD,
-                                      bottom: orientation == Orientation.portrait ? 0 : spaceSM,
+                                      bottom: orientation == Orientation.portrait
+                                          ? MediaQuery.paddingOf(context).bottom + spaceXXL + spaceMD
+                                          : spaceSM,
                                     ),
                                     child: Flex(
                                       direction: orientation == Orientation.portrait ? Axis.vertical : Axis.horizontal,
@@ -2291,13 +2285,22 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                             globalKey: _controlKey,
                                             cornerRadius: cornerRadiusMD,
                                             richContent: ShowcaseTooltipContent(
-                                              title: t.showcaseControlTitle,
-                                              subtitle: t.showcaseControlSubtitle,
+                                              title: context.t.showcaseControlTitle,
+                                              subtitle: context.t.showcaseControlSubtitle,
                                               featureRows: [
-                                                ShowcaseFeatureRow(icon: FontAwesomeIcons.solidCircleDown, text: t.showcaseControlFeatureSync),
-                                                ShowcaseFeatureRow(icon: FontAwesomeIcons.clockRotateLeft, text: t.showcaseControlFeatureHistory),
-                                                ShowcaseFeatureRow(icon: FontAwesomeIcons.solidCircleXmark, text: t.showcaseControlFeatureConflicts),
-                                                ShowcaseFeatureRow(icon: FontAwesomeIcons.ellipsis, text: t.showcaseControlFeatureMore),
+                                                ShowcaseFeatureRow(
+                                                  icon: FontAwesomeIcons.solidCircleDown,
+                                                  text: context.t.showcaseControlFeatureSync,
+                                                ),
+                                                ShowcaseFeatureRow(
+                                                  icon: FontAwesomeIcons.clockRotateLeft,
+                                                  text: context.t.showcaseControlFeatureHistory,
+                                                ),
+                                                ShowcaseFeatureRow(
+                                                  icon: FontAwesomeIcons.solidCircleXmark,
+                                                  text: context.t.showcaseControlFeatureConflicts,
+                                                ),
+                                                ShowcaseFeatureRow(icon: FontAwesomeIcons.ellipsis, text: context.t.showcaseControlFeatureMore),
                                               ],
                                             ),
                                             child: ProviderBuilder<List<GitManagerRs.Commit>>(
@@ -2368,7 +2371,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                         flex: orientation == Orientation.portrait ? 0 : 1,
                                                         child: Container(
                                                           decoration: BoxDecoration(
-                                                            color: colours.secondaryDark,
+                                                            color: context.colours.secondaryDark,
                                                             borderRadius: orientation == Orientation.portrait
                                                                 ? BorderRadius.only(
                                                                     topLeft: cornerRadiusMD,
@@ -2419,14 +2422,16 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                             blendMode: BlendMode.dstOut,
                                                                             child: recentCommits.isEmpty && recentCommitsAsync.isLoading
                                                                                 ? Center(
-                                                                                    child: CircularProgressIndicator(color: colours.tertiaryLight),
+                                                                                    child: CircularProgressIndicator(
+                                                                                      color: context.colours.tertiaryLight,
+                                                                                    ),
                                                                                   )
                                                                                 : (recentCommits.isEmpty && conflictingValue.isEmpty
                                                                                       ? Center(
                                                                                           child: Text(
-                                                                                            t.commitsNotFound.toUpperCase(),
+                                                                                            context.t.commitsNotFound.toUpperCase(),
                                                                                             style: TextStyle(
-                                                                                              color: colours.secondaryLight,
+                                                                                              color: context.colours.secondaryLight,
                                                                                               fontWeight: FontWeight.bold,
                                                                                               fontSize: textLG,
                                                                                             ),
@@ -2524,7 +2529,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                                             style: ButtonStyle(
                                                                                                               alignment: Alignment.centerLeft,
                                                                                                               backgroundColor: WidgetStatePropertyAll(
-                                                                                                                colours.tertiaryNegative,
+                                                                                                                context.colours.tertiaryNegative,
                                                                                                               ),
                                                                                                               padding: WidgetStatePropertyAll(
                                                                                                                 EdgeInsets.only(
@@ -2553,9 +2558,11 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                                                 mainAxisSize: MainAxisSize.max,
                                                                                                                 children: [
                                                                                                                   Text(
-                                                                                                                    t.mergeConflict.toUpperCase(),
+                                                                                                                    context.t.mergeConflict
+                                                                                                                        .toUpperCase(),
                                                                                                                     style: TextStyle(
-                                                                                                                      color: colours.primaryDark,
+                                                                                                                      color:
+                                                                                                                          context.colours.primaryDark,
                                                                                                                       fontSize: textMD,
                                                                                                                       overflow: TextOverflow.ellipsis,
                                                                                                                       fontWeight: FontWeight.bold,
@@ -2564,7 +2571,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                                                   ),
                                                                                                                   FaIcon(
                                                                                                                     FontAwesomeIcons.caretDown,
-                                                                                                                    color: colours.primaryDark,
+                                                                                                                    color:
+                                                                                                                        context.colours.primaryDark,
                                                                                                                     size: textMD,
                                                                                                                   ),
                                                                                                                 ],
@@ -2592,8 +2600,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                               right: 0,
                                                                               child: LinearProgressIndicator(
                                                                                 value: null,
-                                                                                backgroundColor: colours.secondaryDark,
-                                                                                color: colours.tertiaryDark,
+                                                                                backgroundColor: context.colours.secondaryDark,
+                                                                                color: context.colours.tertiaryDark,
                                                                                 borderRadius: BorderRadius.all(cornerRadiusMD),
                                                                               ),
                                                                             ),
@@ -2641,7 +2649,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                                 ),
                                                                                               ),
                                                                                               backgroundColor: WidgetStatePropertyAll(
-                                                                                                colours.secondaryDark.withAlpha(127),
+                                                                                                context.colours.secondaryDark.withAlpha(127),
                                                                                               ),
                                                                                             ),
                                                                                             constraints: BoxConstraints(),
@@ -2649,7 +2657,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                             icon: FaIcon(
                                                                                               icon,
                                                                                               size: textMD,
-                                                                                              color: colours.primaryLight,
+                                                                                              color: context.colours.primaryLight,
                                                                                             ),
                                                                                           );
                                                                                         },
@@ -2672,7 +2680,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                       ),
                                                                                     ),
                                                                                     backgroundColor: WidgetStatePropertyAll(
-                                                                                      colours.secondaryDark.withAlpha(127),
+                                                                                      context.colours.secondaryDark.withAlpha(127),
                                                                                     ),
                                                                                   ),
                                                                                   constraints: BoxConstraints(),
@@ -2682,7 +2690,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                   icon: FaIcon(
                                                                                     FontAwesomeIcons.upRightAndDownLeftFromCenter,
                                                                                     size: textMD,
-                                                                                    color: colours.primaryLight,
+                                                                                    color: context.colours.primaryLight,
                                                                                   ),
                                                                                 ),
                                                                               ),
@@ -2746,19 +2754,12 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                           await reloadAll();
                                                                         },
                                                                         onCreateBranch: hasBranch
-                                                                            ? () {
-                                                                                CreateBranchDialog.showDialog(
-                                                                                  context,
-                                                                                  branchNameValue,
-                                                                                  branchNamesMap.keys.toList(),
-                                                                                  (branchNameValue, basedOn) async {
-                                                                                    await runGitOperation(LogType.CreateBranch, (event) => event, {
-                                                                                      "branchName": branchNameValue,
-                                                                                      "basedOn": basedOn,
-                                                                                    });
-                                                                                    await syncOptionCompletionCallback();
-                                                                                  },
-                                                                                );
+                                                                            ? (branchNameValue, basedOn) async {
+                                                                                await runGitOperation(LogType.CreateBranch, (event) => event, {
+                                                                                  "branchName": branchNameValue,
+                                                                                  "basedOn": basedOn,
+                                                                                });
+                                                                                await syncOptionCompletionCallback();
                                                                               }
                                                                             : null,
                                                                       );
@@ -2929,7 +2930,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                           style: ButtonStyle(
                                                                                             alignment: Alignment.centerLeft,
                                                                                             backgroundColor: WidgetStatePropertyAll(
-                                                                                              colours.secondaryDark,
+                                                                                              context.colours.secondaryDark,
                                                                                             ),
                                                                                             padding: WidgetStatePropertyAll(
                                                                                               EdgeInsets.symmetric(horizontal: spaceMD),
@@ -2969,7 +2970,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                                   provider: recommendedActionProvider,
                                                                                                   builder: (context, value) => value.isLoading
                                                                                                       ? CircularProgressIndicator(
-                                                                                                          color: colours.tertiaryDark,
+                                                                                                          color: context.colours.tertiaryDark,
                                                                                                         )
                                                                                                       : SizedBox.shrink(),
                                                                                                 ),
@@ -2990,8 +2991,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                                                   : null) ??
                                                                                                               FontAwesomeIcons.solidCircleDown,
                                                                                                     color: gitDirPath?.$2 == null
-                                                                                                        ? colours.secondaryLight
-                                                                                                        : colours.primaryLight,
+                                                                                                        ? context.colours.secondaryLight
+                                                                                                        : context.colours.primaryLight,
                                                                                                     size: textLG,
                                                                                                   ),
                                                                                                 ),
@@ -3003,8 +3004,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                             child: Text(
                                                                                               (gitDirPath?.$2 == null
                                                                                                       ? (clientModeEnabledValue == true
-                                                                                                            ? t.syncAllChanges
-                                                                                                            : t.syncNow)
+                                                                                                            ? context.t.syncAllChanges
+                                                                                                            : context.t.syncNow)
                                                                                                       : ((syncOptionsSnapshot.containsKey(
                                                                                                                   lastSyncMethod,
                                                                                                                 ) ==
@@ -3013,16 +3014,16 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                                             : (syncOptionsSnapshot.keys.isNotEmpty
                                                                                                                   ? syncOptionsSnapshot.keys.first
                                                                                                                   : (clientModeEnabledValue == true
-                                                                                                                        ? t.syncAllChanges
-                                                                                                                        : t.syncNow)))))
+                                                                                                                        ? context.t.syncAllChanges
+                                                                                                                        : context.t.syncNow)))))
                                                                                                   .toUpperCase(),
                                                                                               style: TextStyle(
                                                                                                 color: gitDirPath?.$2 == null
-                                                                                                    ? colours.secondaryLight
+                                                                                                    ? context.colours.secondaryLight
                                                                                                     : (recommendedActionValue != null &&
                                                                                                               recommendedActionValue >= 0
-                                                                                                          ? colours.tertiaryInfo
-                                                                                                          : colours.primaryLight),
+                                                                                                          ? context.colours.tertiaryInfo
+                                                                                                          : context.colours.primaryLight),
                                                                                                 fontSize: textMD,
                                                                                                 fontWeight: FontWeight.bold,
                                                                                               ),
@@ -3077,7 +3078,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
 
                                                                                           style: ButtonStyle(
                                                                                             backgroundColor: WidgetStatePropertyAll(
-                                                                                              colours.secondaryDark,
+                                                                                              context.colours.secondaryDark,
                                                                                             ),
                                                                                             padding: WidgetStatePropertyAll(
                                                                                               EdgeInsets.symmetric(
@@ -3111,10 +3112,10 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                           icon: FaIcon(
                                                                                             FontAwesomeIcons.ellipsis,
                                                                                             color: gitDirPath?.$2 == null
-                                                                                                ? colours.secondaryLight
-                                                                                                : colours.primaryLight,
+                                                                                                ? context.colours.secondaryLight
+                                                                                                : context.colours.primaryLight,
                                                                                             size: textLG,
-                                                                                            semanticLabel: t.moreSyncOptionsLabel,
+                                                                                            semanticLabel: context.t.moreSyncOptionsLabel,
                                                                                           ),
                                                                                         ),
                                                                                       ),
@@ -3127,7 +3128,9 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                     _openSettingsMain();
                                                                                   },
                                                                                   style: ButtonStyle(
-                                                                                    backgroundColor: WidgetStatePropertyAll(colours.secondaryDark),
+                                                                                    backgroundColor: WidgetStatePropertyAll(
+                                                                                      context.colours.secondaryDark,
+                                                                                    ),
                                                                                     padding: WidgetStatePropertyAll(
                                                                                       EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceMD),
                                                                                     ),
@@ -3140,9 +3143,9 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                   ),
                                                                                   icon: FaIcon(
                                                                                     FontAwesomeIcons.gear,
-                                                                                    color: colours.primaryLight,
+                                                                                    color: context.colours.primaryLight,
                                                                                     size: textLG,
-                                                                                    semanticLabel: t.repositorySettingsLabel,
+                                                                                    semanticLabel: context.t.repositorySettingsLabel,
                                                                                   ),
                                                                                 ),
                                                                                 SizedBox(width: spaceSM),
@@ -3163,7 +3166,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                       },
                                                                                       style: ButtonStyle(
                                                                                         backgroundColor: WidgetStatePropertyAll(
-                                                                                          colours.secondaryDark,
+                                                                                          context.colours.secondaryDark,
                                                                                         ),
                                                                                         padding: WidgetStatePropertyAll(
                                                                                           EdgeInsets.symmetric(
@@ -3203,10 +3206,10 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                                 ? FontAwesomeIcons.solidBell
                                                                                                 : FontAwesomeIcons.solidBellSlash,
                                                                                             color: demo || syncMsgEnabled == true
-                                                                                                ? colours.primaryPositive
-                                                                                                : colours.primaryLight,
+                                                                                                ? context.colours.primaryPositive
+                                                                                                : context.colours.primaryLight,
                                                                                             size: textLG - 2,
-                                                                                            semanticLabel: t.syncMessagesLabel,
+                                                                                            semanticLabel: context.t.syncMessagesLabel,
                                                                                           ),
                                                                                         ],
                                                                                       ),
@@ -3231,7 +3234,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                               underline: const SizedBox.shrink(),
                                                                               menuWidth: MediaQuery.of(context).size.width - (spaceMD * 2),
                                                                               // menuWidth: null,
-                                                                              dropdownColor: colours.secondaryDark,
+                                                                              dropdownColor: context.colours.secondaryDark,
                                                                               padding: EdgeInsets.zero,
                                                                               alignment: Alignment.bottomCenter,
                                                                               onChanged: (value) {},
@@ -3249,8 +3252,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                     (item) => DropdownMenuItem(
                                                                                       onTap: () async {
                                                                                         if (![
-                                                                                          t.switchToClientMode,
-                                                                                          t.switchToSyncMode,
+                                                                                          context.t.switchToClientMode,
+                                                                                          context.t.switchToSyncMode,
                                                                                         ].contains(item.key)) {
                                                                                           ref.read(lastSyncMethodProvider.notifier).set(item.key);
                                                                                         }
@@ -3265,11 +3268,11 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                             item.value.$1,
                                                                                             color:
                                                                                                 [
-                                                                                                  t.switchToClientMode,
-                                                                                                  t.switchToSyncMode,
+                                                                                                  context.t.switchToClientMode,
+                                                                                                  context.t.switchToSyncMode,
                                                                                                 ].contains(item.key)
-                                                                                                ? colours.tertiaryInfo
-                                                                                                : colours.primaryLight,
+                                                                                                ? context.colours.tertiaryInfo
+                                                                                                : context.colours.primaryLight,
                                                                                             size: textLG,
                                                                                           ),
                                                                                           SizedBox(width: spaceMD),
@@ -3282,11 +3285,11 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                                                 fontSize: textMD,
                                                                                                 color:
                                                                                                     [
-                                                                                                      t.switchToClientMode,
-                                                                                                      t.switchToSyncMode,
+                                                                                                      context.t.switchToClientMode,
+                                                                                                      context.t.switchToSyncMode,
                                                                                                     ].contains(item.key)
-                                                                                                    ? colours.tertiaryInfo
-                                                                                                    : colours.primaryLight,
+                                                                                                    ? context.colours.tertiaryInfo
+                                                                                                    : context.colours.primaryLight,
                                                                                                 fontWeight: FontWeight.bold,
                                                                                                 overflow: TextOverflow.ellipsis,
                                                                                               ),
@@ -3342,13 +3345,13 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                     globalKey: _configKey,
                                                     first: true,
                                                     richContent: ShowcaseTooltipContent(
-                                                      title: t.showcaseRepoTitle,
-                                                      subtitle: t.showcaseRepoSubtitle,
+                                                      title: context.t.showcaseRepoTitle,
+                                                      subtitle: context.t.showcaseRepoSubtitle,
                                                       featureRows: [
-                                                        ShowcaseFeatureRow(icon: FontAwesomeIcons.key, text: t.showcaseRepoFeatureAuth),
-                                                        ShowcaseFeatureRow(icon: FontAwesomeIcons.folderOpen, text: t.showcaseRepoFeatureDir),
-                                                        ShowcaseFeatureRow(icon: FontAwesomeIcons.filePen, text: t.showcaseRepoFeatureBrowse),
-                                                        ShowcaseFeatureRow(icon: FontAwesomeIcons.link, text: t.showcaseRepoFeatureRemote),
+                                                        ShowcaseFeatureRow(icon: FontAwesomeIcons.key, text: context.t.showcaseRepoFeatureAuth),
+                                                        ShowcaseFeatureRow(icon: FontAwesomeIcons.folderOpen, text: context.t.showcaseRepoFeatureDir),
+                                                        ShowcaseFeatureRow(icon: FontAwesomeIcons.filePen, text: context.t.showcaseRepoFeatureBrowse),
+                                                        ShowcaseFeatureRow(icon: FontAwesomeIcons.link, text: context.t.showcaseRepoFeatureRemote),
                                                       ],
                                                     ),
                                                     child: ProviderBuilder<(String, String)?>(
@@ -3361,391 +3364,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                               child: Row(
                                                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                                                 children: [
-                                                                  ProviderBuilder<(String, String)?>(
-                                                                    provider: remoteUrlLinkProvider,
-                                                                    builder: (context, remoteUrlLinkAsync) => ProviderBuilder<List<String>>(
-                                                                      provider: listRemotesProvider,
-                                                                      builder: (context, remotesAsync) {
-                                                                        final remoteUrlLinkValue = remoteUrlLinkAsync.valueOrNull;
-                                                                        final remotesList = remotesAsync.valueOrNull ?? [];
-                                                                        final actions = remoteEllipsisActions(remotesList.length);
-                                                                        return ProviderBuilder<String>(
-                                                                          provider: remoteNameProvider,
-                                                                          builder: (context, currentRemoteNameAsync) {
-                                                                            final currentRemoteName = currentRemoteNameAsync.valueOrNull;
-                                                                            final hasDir = gitDirPath?.$1 != null;
-                                                                            final noRemoteWithDir = remotesList.isEmpty && hasDir;
-                                                                            // Build dropdown items: "Add Remote" first, then each remote name
-                                                                            final dropdownItems = <DropdownMenuItem<String>>[
-                                                                              DropdownMenuItem(
-                                                                                value: "__add_remote__",
-                                                                                child: Row(
-                                                                                  children: [
-                                                                                    FaIcon(
-                                                                                      FontAwesomeIcons.plus,
-                                                                                      color: colours.primaryPositive,
-                                                                                      size: textMD,
-                                                                                    ),
-                                                                                    SizedBox(width: spaceSM),
-                                                                                    Text(
-                                                                                      t.addRemote.toUpperCase(),
-                                                                                      style: TextStyle(
-                                                                                        fontSize: textXS,
-                                                                                        color: colours.primaryLight,
-                                                                                        fontWeight: FontWeight.bold,
-                                                                                      ),
-                                                                                    ),
-                                                                                  ],
-                                                                                ),
-                                                                              ),
-                                                                              ...remotesList.map(
-                                                                                (name) => DropdownMenuItem(
-                                                                                  value: name,
-                                                                                  child: name == currentRemoteName && remoteUrlLinkValue != null
-                                                                                      ? Row(
-                                                                                          children: [
-                                                                                            Text(
-                                                                                              name.toUpperCase(),
-                                                                                              style: TextStyle(
-                                                                                                fontSize: textXS,
-                                                                                                color: colours.primaryLight,
-                                                                                                fontWeight: FontWeight.bold,
-                                                                                              ),
-                                                                                            ),
-                                                                                            Text(
-                                                                                              " · ",
-                                                                                              style: TextStyle(
-                                                                                                fontSize: textXS,
-                                                                                                color: colours.tertiaryLight,
-                                                                                              ),
-                                                                                            ),
-                                                                                            Flexible(
-                                                                                              child: Text(
-                                                                                                remoteUrlLinkValue.$1,
-                                                                                                style: TextStyle(
-                                                                                                  fontSize: textXS,
-                                                                                                  color: colours.tertiaryLight,
-                                                                                                  fontWeight: FontWeight.w400,
-                                                                                                ),
-                                                                                                overflow: TextOverflow.ellipsis,
-                                                                                                maxLines: 1,
-                                                                                              ),
-                                                                                            ),
-                                                                                          ],
-                                                                                        )
-                                                                                      : Text(
-                                                                                          name.toUpperCase(),
-                                                                                          style: TextStyle(
-                                                                                            fontSize: textXS,
-                                                                                            color: colours.primaryLight,
-                                                                                            fontWeight: FontWeight.bold,
-                                                                                          ),
-                                                                                        ),
-                                                                                ),
-                                                                              ),
-                                                                            ];
-                                                                            return Expanded(
-                                                                              child: Row(
-                                                                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                                                                children: [
-                                                                                  Expanded(
-                                                                                    child: Stack(
-                                                                                      children: [
-                                                                                        if (noRemoteWithDir)
-                                                                                          GestureDetector(
-                                                                                            onTap: () async {
-                                                                                              final provider = ref
-                                                                                                  .read(gitProviderProvider)
-                                                                                                  .valueOrNull;
-                                                                                              final hasOAuth = provider?.isOAuthProvider == true;
-                                                                                              await AddRemoteDialog.showDialog(
-                                                                                                context,
-                                                                                                (name, url) async {
-                                                                                                  await runGitOperation(
-                                                                                                    LogType.AddRemote,
-                                                                                                    (event) => event,
-                                                                                                    {"name": name, "url": url},
-                                                                                                  );
-                                                                                                  await uiSettingsManager.setStringNullable(
-                                                                                                    StorageKey.setman_remote,
-                                                                                                    name,
-                                                                                                  );
-                                                                                                  await reloadAll();
-                                                                                                },
-                                                                                                oauthProviderName: hasOAuth ? provider!.name : null,
-                                                                                                onCreateRemote: hasOAuth
-                                                                                                    ? () async {
-                                                                                                        final dirPath = ref
-                                                                                                            .read(gitDirPathProvider)
-                                                                                                            .valueOrNull
-                                                                                                            ?.$1;
-                                                                                                        if (dirPath != null) {
-                                                                                                          await offerCreateRemoteForExistingRepo(
-                                                                                                            context,
-                                                                                                            dirPath,
-                                                                                                          );
-                                                                                                          await reloadAll();
-                                                                                                        }
-                                                                                                      }
-                                                                                                    : null,
-                                                                                              );
-                                                                                            },
-                                                                                            child: Container(
-                                                                                              padding: EdgeInsets.only(
-                                                                                                left: spaceMD,
-                                                                                                right: 0,
-                                                                                                top: 1,
-                                                                                                bottom: 1,
-                                                                                              ),
-                                                                                              decoration: BoxDecoration(
-                                                                                                color: colours.secondaryDark,
-                                                                                                borderRadius: BorderRadius.all(cornerRadiusMD),
-                                                                                              ),
-                                                                                              child: Row(
-                                                                                                children: [
-                                                                                                  Expanded(
-                                                                                                    child: Padding(
-                                                                                                      padding: EdgeInsets.symmetric(
-                                                                                                        vertical: spaceSM + spaceXXXS,
-                                                                                                      ),
-                                                                                                      child: Text(
-                                                                                                        t.addRemote,
-                                                                                                        maxLines: 1,
-                                                                                                        overflow: TextOverflow.ellipsis,
-                                                                                                        style: TextStyle(
-                                                                                                          color: colours.primaryLight,
-                                                                                                          fontSize: textMD,
-                                                                                                          fontWeight: FontWeight.w400,
-                                                                                                        ),
-                                                                                                      ),
-                                                                                                    ),
-                                                                                                  ),
-                                                                                                  Padding(
-                                                                                                    padding: EdgeInsets.only(
-                                                                                                      left: spaceSM,
-                                                                                                      right: spaceMD,
-                                                                                                    ),
-                                                                                                    child: FaIcon(
-                                                                                                      FontAwesomeIcons.plus,
-                                                                                                      color: colours.primaryLight,
-                                                                                                      size: textLG,
-                                                                                                    ),
-                                                                                                  ),
-                                                                                                ],
-                                                                                              ),
-                                                                                            ),
-                                                                                          )
-                                                                                        else
-                                                                                          Container(
-                                                                                            padding: EdgeInsets.zero,
-                                                                                            decoration: BoxDecoration(
-                                                                                              color: colours.secondaryDark,
-                                                                                              borderRadius: remotesList.isEmpty
-                                                                                                  ? BorderRadius.all(cornerRadiusMD)
-                                                                                                  : BorderRadius.only(
-                                                                                                      topLeft: cornerRadiusMD,
-                                                                                                      bottomLeft: cornerRadiusMD,
-                                                                                                      topRight: Radius.zero,
-                                                                                                      bottomRight: Radius.zero,
-                                                                                                    ),
-                                                                                            ),
-                                                                                            child: DropdownButton<String>(
-                                                                                              borderRadius: BorderRadius.all(cornerRadiusMD),
-                                                                                              padding: EdgeInsets.only(
-                                                                                                left: spaceMD,
-                                                                                                right: remotesList.isEmpty ? spaceMD : 0,
-                                                                                                top: 1,
-                                                                                                bottom: 1,
-                                                                                              ),
-
-                                                                                              onTap: () {
-                                                                                                if (demo) {
-                                                                                                  ManualSyncDialog.showDialog(
-                                                                                                    context,
-                                                                                                    hasRemotes:
-                                                                                                        (ref.read(listRemotesProvider).valueOrNull ??
-                                                                                                                [])
-                                                                                                            .isNotEmpty,
-                                                                                                  ).then((_) => reloadAll());
-                                                                                                  return;
-                                                                                                }
-                                                                                              },
-                                                                                              icon: Padding(
-                                                                                                padding: EdgeInsets.only(left: spaceSM),
-                                                                                                child: FaIcon(
-                                                                                                  remoteUrlLinkValue != null
-                                                                                                      ? FontAwesomeIcons.caretDown
-                                                                                                      : FontAwesomeIcons.solidCircleXmark,
-                                                                                                  color: remoteUrlLinkValue != null
-                                                                                                      ? colours.secondaryLight
-                                                                                                      : colours.tertiaryLight,
-                                                                                                  size: textLG,
-                                                                                                ),
-                                                                                              ),
-                                                                                              value:
-                                                                                                  currentRemoteName != null &&
-                                                                                                      remotesList.contains(currentRemoteName)
-                                                                                                  ? currentRemoteName
-                                                                                                  : null,
-                                                                                              isExpanded: true,
-                                                                                              underline: const SizedBox.shrink(),
-                                                                                              dropdownColor: colours.secondaryDark,
-                                                                                              hint: Text(
-                                                                                                t.repoNotFound,
-                                                                                                maxLines: 1,
-                                                                                                overflow: TextOverflow.ellipsis,
-                                                                                                style: TextStyle(
-                                                                                                  color: colours.secondaryLight,
-                                                                                                  fontSize: textMD,
-                                                                                                  fontWeight: FontWeight.w400,
-                                                                                                ),
-                                                                                              ),
-                                                                                              onChanged: (gitDirPath?.$2 == null)
-                                                                                                  ? null
-                                                                                                  : (value) async {
-                                                                                                      if (value == "__add_remote__") {
-                                                                                                        await AddRemoteDialog.showDialog(context, (
-                                                                                                          name,
-                                                                                                          url,
-                                                                                                        ) async {
-                                                                                                          await runGitOperation(
-                                                                                                            LogType.AddRemote,
-                                                                                                            (event) => event,
-                                                                                                            {"name": name, "url": url},
-                                                                                                          );
-                                                                                                          await uiSettingsManager.setStringNullable(
-                                                                                                            StorageKey.setman_remote,
-                                                                                                            name,
-                                                                                                          );
-                                                                                                          await reloadAll();
-                                                                                                        });
-                                                                                                        return;
-                                                                                                      }
-                                                                                                      if (value != null) {
-                                                                                                        await uiSettingsManager.setStringNullable(
-                                                                                                          StorageKey.setman_remote,
-                                                                                                          value,
-                                                                                                        );
-                                                                                                        await reloadAll();
-                                                                                                      }
-                                                                                                    },
-                                                                                              selectedItemBuilder: (context) => List.generate(
-                                                                                                dropdownItems.length,
-                                                                                                (index) => Row(
-                                                                                                  children: [
-                                                                                                    Expanded(
-                                                                                                      child: ExtendedText(
-                                                                                                        demo
-                                                                                                            ? "https://github.com/ViscousTests/TestObsidianVault.git"
-                                                                                                            : (remoteUrlLinkValue == null
-                                                                                                                  ? t.repoNotFound
-                                                                                                                  : remoteUrlLinkValue.$1),
-                                                                                                        maxLines: 1,
-                                                                                                        textAlign: TextAlign.left,
-                                                                                                        softWrap: false,
-                                                                                                        overflowWidget: TextOverflowWidget(
-                                                                                                          position: TextOverflowPosition.start,
-                                                                                                          child: Text(
-                                                                                                            "…",
-                                                                                                            style: TextStyle(
-                                                                                                              color: colours.tertiaryLight,
-                                                                                                              fontSize: textMD,
-                                                                                                              fontWeight: FontWeight.w400,
-                                                                                                            ),
-                                                                                                          ),
-                                                                                                        ),
-                                                                                                        style: TextStyle(
-                                                                                                          color: remoteUrlLinkValue != null
-                                                                                                              ? colours.primaryLight
-                                                                                                              : colours.secondaryLight,
-                                                                                                          fontSize: textMD,
-                                                                                                          fontWeight: FontWeight.w400,
-                                                                                                        ),
-                                                                                                      ),
-                                                                                                    ),
-                                                                                                  ],
-                                                                                                ),
-                                                                                              ),
-                                                                                              items: dropdownItems,
-                                                                                            ),
-                                                                                          ),
-                                                                                        Positioned(
-                                                                                          top: spaceXXXXS / 2,
-                                                                                          left: spaceSM,
-                                                                                          child: Text(
-                                                                                            "${t.remote}${currentRemoteName != null ? " · $currentRemoteName" : ""}"
-                                                                                                .toUpperCase(),
-                                                                                            style: TextStyle(
-                                                                                              color: colours.tertiaryLight,
-                                                                                              fontSize: textXXS,
-                                                                                              fontWeight: FontWeight.w900,
-                                                                                            ),
-                                                                                          ),
-                                                                                        ),
-                                                                                      ],
-                                                                                    ),
-                                                                                  ),
-                                                                                  if (remotesList.isNotEmpty)
-                                                                                    Container(
-                                                                                      decoration: BoxDecoration(
-                                                                                        color: colours.secondaryDark,
-                                                                                        borderRadius: BorderRadius.only(
-                                                                                          topRight: cornerRadiusMD,
-                                                                                          bottomRight: cornerRadiusMD,
-                                                                                          topLeft: Radius.zero,
-                                                                                          bottomLeft: Radius.zero,
-                                                                                        ),
-                                                                                      ),
-                                                                                      child: PopupMenuButton<int>(
-                                                                                        icon: Padding(
-                                                                                          padding: EdgeInsets.symmetric(horizontal: spaceXS),
-                                                                                          child: FaIcon(
-                                                                                            FontAwesomeIcons.ellipsisVertical,
-                                                                                            color: colours.secondaryLight,
-                                                                                            size: textLG,
-                                                                                          ),
-                                                                                        ),
-                                                                                        color: colours.secondaryDark,
-                                                                                        shape: RoundedRectangleBorder(
-                                                                                          borderRadius: BorderRadius.all(cornerRadiusMD),
-                                                                                        ),
-                                                                                        onSelected: (index) async {
-                                                                                          await actions[index].$2(context, remoteUrlLinkValue);
-                                                                                          await reloadAll();
-                                                                                        },
-                                                                                        itemBuilder: (context) => List.generate(
-                                                                                          actions.length,
-                                                                                          (index) => PopupMenuItem(
-                                                                                            value: index,
-                                                                                            enabled: actions[index].$3,
-                                                                                            child: Row(
-                                                                                              children: [
-                                                                                                actions[index].$1.$2,
-                                                                                                SizedBox(width: spaceSM),
-                                                                                                Text(
-                                                                                                  actions[index].$1.$1.toUpperCase(),
-                                                                                                  style: TextStyle(
-                                                                                                    fontSize: textXS,
-                                                                                                    color: actions[index].$3
-                                                                                                        ? colours.primaryLight
-                                                                                                        : colours.tertiaryLight,
-                                                                                                    fontWeight: FontWeight.bold,
-                                                                                                  ),
-                                                                                                ),
-                                                                                              ],
-                                                                                            ),
-                                                                                          ),
-                                                                                        ),
-                                                                                      ),
-                                                                                    ),
-                                                                                ],
-                                                                              ),
-                                                                            );
-                                                                          },
-                                                                        );
-                                                                      },
-                                                                    ),
-                                                                  ),
+                                                                  Expanded(child: RemoteSelectorButton(onReload: reloadAll)),
                                                                   SizedBox(width: gitDirPath?.$2 == null ? spaceSM : 0),
                                                                   Visibility(
                                                                     visible: gitDirPath?.$2 == null,
@@ -3756,7 +3375,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                           await showCloneRepoPage();
                                                                         },
                                                                         style: ButtonStyle(
-                                                                          backgroundColor: WidgetStatePropertyAll(colours.secondaryDark),
+                                                                          backgroundColor: WidgetStatePropertyAll(context.colours.secondaryDark),
                                                                           padding: WidgetStatePropertyAll(
                                                                             EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceMD),
                                                                           ),
@@ -3765,7 +3384,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                               borderRadius: BorderRadius.all(cornerRadiusMD),
                                                                               side: gitDirPath?.$2 == null
                                                                                   ? BorderSide(
-                                                                                      color: colours.tertiaryInfo.withAlpha(
+                                                                                      color: context.colours.tertiaryInfo.withAlpha(
                                                                                         isAuthenticatedAsync.valueOrNull != true
                                                                                             ? _pulseAnimation.value.toInt()
                                                                                             : 120,
@@ -3779,16 +3398,16 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                         ),
                                                                         icon: FaIcon(
                                                                           FontAwesomeIcons.cloudArrowDown,
-                                                                          color: colours.primaryLight,
+                                                                          color: context.colours.primaryLight,
                                                                           size: textLG - 2,
                                                                         ),
                                                                         iconAlignment: IconAlignment.start,
                                                                         label: Padding(
                                                                           padding: EdgeInsets.only(left: spaceXS),
                                                                           child: Text(
-                                                                            t.clone.toUpperCase(),
+                                                                            context.t.clone.toUpperCase(),
                                                                             style: TextStyle(
-                                                                              color: colours.primaryLight,
+                                                                              color: context.colours.primaryLight,
                                                                               fontSize: textMD,
                                                                               fontWeight: FontWeight.bold,
                                                                             ),
@@ -3798,308 +3417,55 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                     ),
                                                                   ),
                                                                   SizedBox(width: spaceSM),
-                                                                  Container(
-                                                                    decoration: BoxDecoration(
-                                                                      borderRadius: BorderRadius.all(cornerRadiusMD),
-                                                                      color: colours.secondaryDark,
-                                                                    ),
-                                                                    child: Row(
-                                                                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                                                                      children: [
-                                                                        AnimatedBuilder(
-                                                                          animation: _pulseAnimation,
-                                                                          builder: (context, child) => TextButton.icon(
-                                                                            onPressed: () async {
-                                                                              await showAuthDialog();
-                                                                            },
-                                                                            style: ButtonStyle(
-                                                                              alignment: Alignment.centerLeft,
-                                                                              backgroundColor: WidgetStatePropertyAll(Colors.transparent),
-                                                                              padding: WidgetStatePropertyAll(
-                                                                                EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceMD),
-                                                                              ),
-                                                                              shape: WidgetStatePropertyAll(
-                                                                                RoundedRectangleBorder(
-                                                                                  borderRadius: BorderRadius.all(cornerRadiusMD),
-                                                                                  side: isAuthenticatedAsync.valueOrNull != true
-                                                                                      ? BorderSide(
-                                                                                          color: colours.tertiaryNegative.withAlpha(
-                                                                                            gitDirPath?.$2 == null
-                                                                                                ? _pulseAnimation.value.toInt()
-                                                                                                : 120,
-                                                                                          ),
-                                                                                          width: 2,
-                                                                                          strokeAlign: BorderSide.strokeAlignInside,
-                                                                                        )
-                                                                                      : BorderSide.none,
-                                                                                ),
-                                                                              ),
-                                                                            ),
-                                                                            icon: FaIcon(
-                                                                              isAuthenticatedAsync.valueOrNull == true
-                                                                                  ? FontAwesomeIcons.solidCircleCheck
-                                                                                  : FontAwesomeIcons.solidCircleXmark,
-                                                                              color: isAuthenticatedAsync.valueOrNull == true
-                                                                                  ? colours.primaryPositive
-                                                                                  : colours.primaryNegative,
-                                                                              size: textLG,
-                                                                            ),
-                                                                            label: Padding(
-                                                                              padding: EdgeInsets.only(left: spaceXS),
-                                                                              child: Text(
-                                                                                t.auth.toUpperCase(),
-                                                                                style: TextStyle(
-                                                                                  color: colours.primaryLight,
-                                                                                  fontSize: textMD,
-                                                                                  fontWeight: FontWeight.bold,
-                                                                                ),
-                                                                              ),
-                                                                            ),
-                                                                          ),
-                                                                        ),
-
-                                                                        Consumer(
-                                                                          builder: (context, ref, _) =>
-                                                                              !(ref.watch(gitProviderProvider).valueOrNull == GitProvider.GITHUB &&
-                                                                                  (ref.watch(githubScopedOauthProvider).valueOrNull ?? false))
-                                                                              ? SizedBox.shrink()
-                                                                              : IconButton(
-                                                                                  padding: EdgeInsets.symmetric(
-                                                                                    horizontal: spaceMD,
-                                                                                    vertical: spaceMD,
-                                                                                  ),
-                                                                                  style: ButtonStyle(
-                                                                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                                                                    backgroundColor: WidgetStatePropertyAll(colours.tertiaryDark),
-                                                                                    shape: WidgetStatePropertyAll(
-                                                                                      RoundedRectangleBorder(
-                                                                                        borderRadius: BorderRadiusGeometry.only(
-                                                                                          topRight: cornerRadiusMD,
-                                                                                          bottomRight: cornerRadiusMD,
-                                                                                          bottomLeft: Radius.zero,
-                                                                                          topLeft: Radius.zero,
-                                                                                        ),
-                                                                                      ),
-                                                                                    ),
-                                                                                  ),
-                                                                                  constraints: BoxConstraints(),
-                                                                                  onPressed: () async {
-                                                                                    final gitProviderManager = GithubAppManager();
-
-                                                                                    final usernameToken = await uiSettingsManager
-                                                                                        .getGitHttpAuthCredentials();
-
-                                                                                    final token = await gitProviderManager.getToken(
-                                                                                      usernameToken.$2,
-                                                                                      (_, _, _) async {},
-                                                                                    );
-
-                                                                                    if (token == null) return;
-
-                                                                                    final githubAppInstallations = await gitProviderManager
-                                                                                        .getGitHubAppInstallations(token);
-                                                                                    if (githubAppInstallations.isEmpty) {
-                                                                                      await launchUrl(
-                                                                                        Uri.parse(githubAppsLink),
-                                                                                        mode: LaunchMode.inAppBrowserView,
-                                                                                      );
-                                                                                    } else {
-                                                                                      await launchUrl(
-                                                                                        Uri.parse(
-                                                                                          "https://github.com/settings/installations/${githubAppInstallations[0]["id"]}",
-                                                                                        ),
-                                                                                        mode: LaunchMode.inAppBrowserView,
-                                                                                      );
-                                                                                    }
-                                                                                  },
-                                                                                  icon: FaIcon(
-                                                                                    FontAwesomeIcons.sliders,
-                                                                                    size: textLG,
-                                                                                    color: colours.secondaryLight,
-                                                                                  ),
-                                                                                ),
-                                                                        ),
-                                                                      ],
-                                                                    ),
-                                                                  ),
+                                                                  RepoAuthButton(onAuthChanged: _onAuthChanged),
                                                                 ],
                                                               ),
                                                             ),
                                                             SizedBox(height: spaceMD),
 
-                                                            IntrinsicHeight(
-                                                              child: Row(
-                                                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                                                children: [
-                                                                  Expanded(
-                                                                    child: Stack(
-                                                                      children: [
-                                                                        Container(
-                                                                          decoration: BoxDecoration(
-                                                                            color: colours.secondaryDark,
-                                                                            borderRadius: BorderRadius.only(
-                                                                              bottomLeft: cornerRadiusMD,
-                                                                              bottomRight: cornerRadiusSM,
-                                                                              topLeft: cornerRadiusMD,
-                                                                              topRight: cornerRadiusSM,
-                                                                            ),
+                                                            AnimatedBuilder(
+                                                              animation: _pulseAnimation,
+                                                              builder: (context, child) {
+                                                                final directoryPath = gitDirPath?.$2;
+                                                                final hasDirectory = directoryPath != null;
+                                                                final displayPath = demo
+                                                                    ? (Platform.isIOS
+                                                                          ? "TestObsidianVault"
+                                                                          : "/storage/emulated/0/github/ViscousTests/TestObsidianVault")
+                                                                    : (directoryPath == null
+                                                                          ? context.t.repoNotFound
+                                                                          : (Platform.isIOS ? directoryPath.split("/").last : directoryPath));
+                                                                return UiLabeledField(
+                                                                  label: context.t.directory,
+                                                                  value: displayPath,
+                                                                  ellipsizeStart: true,
+                                                                  leading: FaIcon(
+                                                                    FontAwesomeIcons.solidFolderOpen,
+                                                                    size: textLG,
+                                                                    color: context.colours.primaryLight,
+                                                                  ),
+                                                                  valueColor: hasDirectory ? null : context.colours.secondaryLight,
+                                                                  onTap: _selectDirectory,
+                                                                  border: hasDirectory
+                                                                      ? null
+                                                                      : BorderSide(
+                                                                          color: context.colours.tertiaryInfo.withAlpha(
+                                                                            isAuthenticatedAsync.valueOrNull != true
+                                                                                ? _pulseAnimation.value.toInt()
+                                                                                : 120,
                                                                           ),
-                                                                          child: Row(
-                                                                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                                                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                                            children: [
-                                                                              Flexible(
-                                                                                child: Padding(
-                                                                                  padding: EdgeInsets.all(spaceMD),
-                                                                                  child: ExtendedText(
-                                                                                    demo
-                                                                                        ? (Platform.isIOS
-                                                                                              ? "TestObsidianVault"
-                                                                                              : "/storage/emulated/0/github/ViscousTests/TestObsidianVault")
-                                                                                        : (gitDirPath?.$2 == null
-                                                                                              ? t.repoNotFound
-                                                                                              : (Platform.isIOS
-                                                                                                        ? gitDirPath?.$2.split("/").last
-                                                                                                        : gitDirPath?.$2) ??
-                                                                                                    ""),
-                                                                                    maxLines: 1,
-                                                                                    textAlign: TextAlign.left,
-                                                                                    softWrap: false,
-                                                                                    overflowWidget: TextOverflowWidget(
-                                                                                      position: TextOverflowPosition.start,
-                                                                                      child: Text(
-                                                                                        "…",
-                                                                                        style: TextStyle(
-                                                                                          color: gitDirPath?.$2 == null
-                                                                                              ? colours.secondaryLight
-                                                                                              : colours.primaryLight,
-                                                                                          fontSize: textMD,
-                                                                                        ),
-                                                                                      ),
-                                                                                    ),
-                                                                                    style: TextStyle(
-                                                                                      color: gitDirPath?.$2 == null
-                                                                                          ? colours.secondaryLight
-                                                                                          : colours.primaryLight,
-                                                                                      fontSize: textMD,
-                                                                                    ),
-                                                                                  ),
-                                                                                ),
-                                                                              ),
-                                                                              gitDirPath?.$2 == null
-                                                                                  ? SizedBox.shrink()
-                                                                                  : IconButton(
-                                                                                      onPressed: () async {
-                                                                                        ref.read(gitDirPathProvider.notifier).set(null);
-                                                                                        ref.read(branchNameProvider.notifier).set(null);
-                                                                                        ref.read(remoteUrlLinkProvider.notifier).set(null);
-                                                                                        ref.read(listRemotesProvider.notifier).set([]);
-                                                                                        ref
-                                                                                            .read(gitProviderProvider.notifier)
-                                                                                            .set(GitProvider.GITHUB);
-                                                                                        ref.read(recommendedActionProvider.notifier).set(null);
-                                                                                        ref.read(branchNamesProvider.notifier).set({});
-                                                                                        ref.read(hasGitFiltersProvider.notifier).set(false);
-                                                                                        ref.read(recentCommitsProvider.notifier).set([]);
-                                                                                        ref.read(conflictingFilesProvider.notifier).set([]);
-                                                                                        if (mounted) setState(() {});
-                                                                                      },
-                                                                                      constraints: BoxConstraints(),
-                                                                                      style: ButtonStyle(
-                                                                                        backgroundColor: WidgetStatePropertyAll(
-                                                                                          colours.secondaryDark,
-                                                                                        ),
-                                                                                        padding: WidgetStatePropertyAll(EdgeInsets.all(spaceMD)),
-                                                                                        visualDensity: VisualDensity.compact,
-                                                                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                                                                        shape: WidgetStatePropertyAll(
-                                                                                          RoundedRectangleBorder(
-                                                                                            borderRadius: BorderRadius.all(cornerRadiusSM),
-                                                                                            side: BorderSide.none,
-                                                                                          ),
-                                                                                        ),
-                                                                                      ),
-                                                                                      icon: FaIcon(
-                                                                                        FontAwesomeIcons.solidCircleXmark,
-                                                                                        size: textLG,
-                                                                                        color: colours.primaryLight,
-                                                                                        semanticLabel: t.deselectDirLabel,
-                                                                                      ),
-                                                                                    ),
-                                                                            ],
-                                                                          ),
+                                                                          width: 2,
                                                                         ),
-                                                                        Positioned(
-                                                                          top: spaceXXXXS / 2,
-                                                                          left: spaceSM,
-                                                                          child: Text(
-                                                                            t.directory.toUpperCase(),
-                                                                            style: TextStyle(
-                                                                              color: colours.tertiaryLight,
-                                                                              fontSize: textXXS,
-                                                                              fontWeight: FontWeight.w900,
-                                                                            ),
-                                                                          ),
-                                                                        ),
-                                                                      ],
+                                                                  trailing: Padding(
+                                                                    padding: EdgeInsets.only(right: spaceXS),
+                                                                    child: FaIcon(
+                                                                      FontAwesomeIcons.chevronRight,
+                                                                      size: textMD,
+                                                                      color: context.colours.secondaryLight,
                                                                     ),
                                                                   ),
-                                                                  SizedBox(width: spaceSM),
-                                                                  AnimatedBuilder(
-                                                                    animation: _pulseAnimation,
-                                                                    builder: (context, child) => IconButton(
-                                                                      onPressed: () async {
-                                                                        String? selectedDirectory;
-                                                                        if (await requestStoragePerm()) {
-                                                                          selectedDirectory = await pickDirectory();
-                                                                        }
-                                                                        if (selectedDirectory == null) return;
-
-                                                                        if (!mounted) return;
-                                                                        final isRepo = await validateOrInitGitDir(context, selectedDirectory);
-                                                                        if (!isRepo) return;
-
-                                                                        if (!mounted) return;
-                                                                        await setGitDirPathGetSubmodules(context, selectedDirectory, ref);
-                                                                        await reloadAll();
-                                                                      },
-                                                                      style: ButtonStyle(
-                                                                        backgroundColor: WidgetStatePropertyAll(colours.secondaryDark),
-                                                                        padding: WidgetStatePropertyAll(
-                                                                          EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceMD),
-                                                                        ),
-                                                                        shape: WidgetStatePropertyAll(
-                                                                          RoundedRectangleBorder(
-                                                                            borderRadius: BorderRadius.only(
-                                                                              bottomLeft: cornerRadiusSM,
-                                                                              bottomRight: cornerRadiusMD,
-                                                                              topLeft: cornerRadiusSM,
-                                                                              topRight: cornerRadiusMD,
-                                                                            ),
-                                                                            side: gitDirPath?.$2 == null
-                                                                                ? BorderSide(
-                                                                                    color: colours.tertiaryInfo.withAlpha(
-                                                                                      isAuthenticatedAsync.valueOrNull != true
-                                                                                          ? _pulseAnimation.value.toInt()
-                                                                                          : 120,
-                                                                                    ),
-                                                                                    width: 2,
-                                                                                    strokeAlign: BorderSide.strokeAlignInside,
-                                                                                  )
-                                                                                : BorderSide.none,
-                                                                          ),
-                                                                        ),
-                                                                      ),
-                                                                      icon: FaIcon(
-                                                                        FontAwesomeIcons.solidFolderOpen,
-                                                                        color: colours.primaryLight,
-                                                                        size: textLG - 2,
-                                                                        semanticLabel: t.selectDirLabel,
-                                                                      ),
-                                                                    ),
-                                                                  ),
-                                                                ],
-                                                              ),
+                                                                );
+                                                              },
                                                             ),
                                                           ],
                                                         );
@@ -4114,19 +3480,22 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                       final mismatch = remoteAuthMismatch(urlSnap?.$1, providerSnap);
                                                       if (mismatch == null) return const SizedBox.shrink();
                                                       final subtitle = mismatch == 'httpsWithSshAuth'
-                                                          ? t.remoteAuthMismatchUsesHttps
-                                                          : t.remoteAuthMismatchUsesSsh;
+                                                          ? context.t.remoteAuthMismatchUsesHttps
+                                                          : context.t.remoteAuthMismatchUsesSsh;
                                                       return Padding(
                                                         padding: EdgeInsets.only(top: spaceSM),
                                                         child: Material(
                                                           color: Colors.transparent,
                                                           child: InkWell(
-                                                            onTap: () async => await showAuthDialog(),
+                                                            onTap: () async {
+                                                              final changed = await pickRepoAuth(context, ref);
+                                                              if (changed && context.mounted) await _onAuthChanged();
+                                                            },
                                                             borderRadius: BorderRadius.all(cornerRadiusMD),
                                                             child: Container(
                                                               decoration: BoxDecoration(
-                                                                color: colours.secondaryDark,
-                                                                border: Border.all(color: colours.tertiaryWarning, width: 1.5),
+                                                                color: context.colours.secondaryDark,
+                                                                border: Border.all(color: context.colours.tertiaryWarning, width: 1.5),
                                                                 borderRadius: BorderRadius.all(cornerRadiusMD),
                                                               ),
                                                               padding: EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceSM),
@@ -4135,7 +3504,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                 children: [
                                                                   FaIcon(
                                                                     FontAwesomeIcons.triangleExclamation,
-                                                                    color: colours.tertiaryWarning,
+                                                                    color: context.colours.tertiaryWarning,
                                                                     size: textLG,
                                                                   ),
                                                                   SizedBox(width: spaceMD),
@@ -4145,9 +3514,9 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                       mainAxisSize: MainAxisSize.min,
                                                                       children: [
                                                                         Text(
-                                                                          t.remoteAuthMismatchTitle.toUpperCase(),
+                                                                          context.t.remoteAuthMismatchTitle.toUpperCase(),
                                                                           style: TextStyle(
-                                                                            color: colours.tertiaryWarning,
+                                                                            color: context.colours.tertiaryWarning,
                                                                             fontSize: textSM,
                                                                             fontWeight: FontWeight.bold,
                                                                           ),
@@ -4156,7 +3525,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                         Text(
                                                                           subtitle,
                                                                           style: TextStyle(
-                                                                            color: colours.secondaryLight,
+                                                                            color: context.colours.secondaryLight,
                                                                             fontSize: textXS,
                                                                             fontWeight: FontWeight.w500,
                                                                           ),
@@ -4194,7 +3563,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                                   side: BorderSide.none,
                                                                 ),
                                                               ),
-                                                              backgroundColor: WidgetStatePropertyAll(colours.secondaryDark),
+                                                              backgroundColor: WidgetStatePropertyAll(context.colours.secondaryDark),
                                                             ),
                                                             icon: IconButton(
                                                               padding: EdgeInsets.zero,
@@ -4205,20 +3574,20 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                               },
                                                               icon: FaIcon(
                                                                 FontAwesomeIcons.circleQuestion,
-                                                                color: colours.primaryLight,
+                                                                color: context.colours.primaryLight,
                                                                 size: textLG,
                                                               ),
                                                             ),
                                                             label: Row(
                                                               children: [
-                                                                FaIcon(FontAwesomeIcons.rightLeft, color: colours.primaryLight, size: textLG),
+                                                                FaIcon(FontAwesomeIcons.rightLeft, color: context.colours.primaryLight, size: textLG),
                                                                 SizedBox(width: spaceSM),
                                                                 Expanded(
                                                                   child: Text(
-                                                                    t.syncSettings,
+                                                                    context.t.syncSettings,
                                                                     style: TextStyle(
                                                                       fontFeatures: [FontFeature.enable('smcp')],
-                                                                      color: colours.primaryLight,
+                                                                      color: context.colours.primaryLight,
                                                                       fontSize: textLG,
                                                                     ),
                                                                   ),
@@ -4233,44 +3602,44 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                                             globalKey: _autoSyncOptionsKey,
                                                             cornerRadius: cornerRadiusMD,
                                                             richContent: ShowcaseTooltipContent(
-                                                              title: t.showcaseAutoSyncTitle,
-                                                              subtitle: t.showcaseAutoSyncSubtitle,
+                                                              title: context.t.showcaseAutoSyncTitle,
+                                                              subtitle: context.t.showcaseAutoSyncSubtitle,
                                                               featureRows: [
                                                                 ShowcaseFeatureRow(
                                                                   icon: FontAwesomeIcons.solidBell,
-                                                                  text: t.showcaseAutoSyncFeatureApp,
+                                                                  text: context.t.showcaseAutoSyncFeatureApp,
                                                                 ),
                                                                 ShowcaseFeatureRow(
                                                                   icon: FontAwesomeIcons.clockRotateLeft,
-                                                                  text: t.showcaseAutoSyncFeatureSchedule,
+                                                                  text: context.t.showcaseAutoSyncFeatureSchedule,
                                                                 ),
                                                                 ShowcaseFeatureRow(
                                                                   icon: FontAwesomeIcons.barsStaggered,
-                                                                  text: t.showcaseAutoSyncFeatureQuick,
+                                                                  text: context.t.showcaseAutoSyncFeatureQuick,
                                                                 ),
                                                                 ShowcaseFeatureRow(
                                                                   icon: FontAwesomeIcons.solidGem,
-                                                                  text: t.showcaseAutoSyncFeaturePremium,
+                                                                  text: context.t.showcaseAutoSyncFeaturePremium,
                                                                 ),
                                                               ],
                                                             ),
                                                             targetPadding: EdgeInsets.all(spaceSM),
                                                             customTooltipActions: [
                                                               TooltipActionButton(
-                                                                backgroundColor: colours.secondaryInfo,
+                                                                backgroundColor: context.colours.secondaryInfo,
                                                                 textStyle: TextStyle(
                                                                   fontWeight: FontWeight.bold,
                                                                   fontSize: textSM,
-                                                                  color: colours.primaryLight,
+                                                                  color: context.colours.primaryLight,
                                                                 ),
                                                                 leadIcon: ActionButtonIcon(
                                                                   icon: FaIcon(
                                                                     FontAwesomeIcons.solidFileLines,
-                                                                    color: colours.primaryLight,
+                                                                    color: context.colours.primaryLight,
                                                                     size: textSM,
                                                                   ),
                                                                 ),
-                                                                name: t.learnMore.toUpperCase(),
+                                                                name: context.t.learnMore.toUpperCase(),
                                                                 onTap: () => launchUrl(Uri.parse(syncOptionsBGDocsLink)),
                                                                 type: null,
                                                                 borderRadius: BorderRadius.all(cornerRadiusMD),
@@ -4308,64 +3677,30 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                   final aiEnabled = ref.watch(aiFeaturesEnabledProvider).valueOrNull ?? true;
                   return ValueListenableBuilder(
                     valueListenable: _tabIndex,
-                    builder: (context, currentTabIndex, _) => Theme(
-                      data: Theme.of(context).copyWith(
-                        navigationBarTheme: NavigationBarThemeData(
-                          labelTextStyle: WidgetStateProperty.resolveWith((states) {
-                            if (states.contains(WidgetState.selected)) {
-                              return TextStyle(color: colours.tertiaryInfo, fontSize: textXS, fontWeight: FontWeight.bold);
-                            }
-                            return TextStyle(color: colours.secondaryLight, fontSize: textXS);
-                          }),
-                        ),
-                      ),
-                      child: NavigationBar(
-                        selectedIndex: currentTabIndex.clamp(0, aiEnabled ? 2 : 1),
-                        onDestinationSelected: (i) {
-                          if (aiEnabled) {
-                            if (i == 1 && _tabIndex.value == 1) {
-                              _homeNavigatorKey.currentState?.popUntil((route) => route.isFirst);
-                            } else if (i == 2 && _tabIndex.value == 2) {
-                              _filesNavigatorKey.currentState?.popUntil((route) => route.isFirst);
-                            } else {
-                              _tabIndex.value = i;
-                              _pageController.animateToPage(i, duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
-                            }
+                    builder: (context, currentTabIndex, _) => UiNavBar(
+                      selected: currentTabIndex.clamp(0, aiEnabled ? 2 : 1),
+                      showChat: aiEnabled,
+                      onSelected: (i) {
+                        if (aiEnabled) {
+                          if (i == 1 && _tabIndex.value == 1) {
+                            _homeNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+                          } else if (i == 2 && _tabIndex.value == 2) {
+                            _filesNavigatorKey.currentState?.popUntil((route) => route.isFirst);
                           } else {
-                            if (i == 0 && _tabIndex.value == 0) {
-                              _homeNavigatorKey.currentState?.popUntil((route) => route.isFirst);
-                            } else if (i == 1 && _tabIndex.value == 1) {
-                              _filesNavigatorKey.currentState?.popUntil((route) => route.isFirst);
-                            } else {
-                              _tabIndex.value = i;
-                              _pageController.animateToPage(i, duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
-                            }
+                            _tabIndex.value = i;
+                            _pageController.animateToPage(i, duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
                           }
-                        },
-                        backgroundColor: colours.secondaryDark,
-                        indicatorColor: colours.tertiaryDark,
-                        surfaceTintColor: Colors.transparent,
-                        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                        height: 64,
-                        destinations: [
-                          if (aiEnabled)
-                            NavigationDestination(
-                              icon: FaIcon(FontAwesomeIcons.wandMagicSparkles, color: colours.secondaryLight, size: textLG),
-                              selectedIcon: FaIcon(FontAwesomeIcons.wandMagicSparkles, color: colours.tertiaryInfo, size: textLG),
-                              label: t.tabChat,
-                            ),
-                          NavigationDestination(
-                            icon: FaIcon(FontAwesomeIcons.codeBranch, color: colours.secondaryLight, size: textLG),
-                            selectedIcon: FaIcon(FontAwesomeIcons.codeBranch, color: colours.tertiaryInfo, size: textLG),
-                            label: t.tabHome,
-                          ),
-                          NavigationDestination(
-                            icon: FaIcon(FontAwesomeIcons.solidFolderOpen, color: colours.secondaryLight, size: textLG),
-                            selectedIcon: FaIcon(FontAwesomeIcons.solidFolderOpen, color: colours.tertiaryInfo, size: textLG),
-                            label: t.tabFiles,
-                          ),
-                        ],
-                      ),
+                        } else {
+                          if (i == 0 && _tabIndex.value == 0) {
+                            _homeNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+                          } else if (i == 1 && _tabIndex.value == 1) {
+                            _filesNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+                          } else {
+                            _tabIndex.value = i;
+                            _pageController.animateToPage(i, duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
+                          }
+                        }
+                      },
                     ),
                   );
                 },
@@ -4377,7 +3712,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                     : GestureDetector(
                         onTap: () => launchUrl(Uri.parse(playStoreLink)),
                         child: Container(
-                          decoration: BoxDecoration(color: colours.tertiaryInfo),
+                          decoration: BoxDecoration(color: context.colours.tertiaryInfo),
                           padding: EdgeInsets.symmetric(vertical: spaceXXS, horizontal: spaceSM),
                           child: Center(
                             child: Text.rich(
@@ -4385,11 +3720,11 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                               TextSpan(
                                 children: [
                                   TextSpan(
-                                    text: t.unsupportedGitAttributes,
+                                    text: context.t.unsupportedGitAttributes,
                                     style: TextStyle(fontWeight: FontWeight.bold),
                                   ),
                                   TextSpan(text: " "),
-                                  TextSpan(text: t.tapToOpenPlayStore),
+                                  TextSpan(text: context.t.tapToOpenPlayStore),
                                 ],
                               ),
                             ),
@@ -4402,18 +3737,18 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                 builder: (context, snapshot) => snapshot.data == false
                     ? Container(
                         width: double.infinity,
-                        decoration: BoxDecoration(color: colours.tertiaryNegative),
+                        decoration: BoxDecoration(color: context.colours.tertiaryNegative),
                         padding: EdgeInsets.symmetric(vertical: spaceXXS, horizontal: spaceSM),
                         child: Text.rich(
                           textAlign: TextAlign.center,
                           TextSpan(
                             children: [
                               TextSpan(
-                                text: t.youreOffline,
+                                text: context.t.youreOffline,
                                 style: TextStyle(fontWeight: FontWeight.bold),
                               ),
                               TextSpan(text: " "),
-                              TextSpan(text: t.someFeaturesMayNotWork),
+                              TextSpan(text: context.t.someFeaturesMayNotWork),
                             ],
                           ),
                         ),
@@ -4430,9 +3765,9 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                 child: Center(
                   child: Container(
                     decoration: BoxDecoration(
-                      color: colours.tertiaryDark,
+                      color: context.colours.tertiaryDark,
                       borderRadius: BorderRadius.all(cornerRadiusSM),
-                      border: BoxBorder.all(color: colours.secondaryDark, width: 2),
+                      border: BoxBorder.all(color: context.colours.secondaryDark, width: 2),
                     ),
                     child: ValueListenableBuilder(
                       valueListenable: queueValue,
@@ -4450,17 +3785,17 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
                                   child: Text(
                                     "${parts[0]}".trim(),
                                     textAlign: TextAlign.start,
-                                    style: TextStyle(color: colours.tertiaryNegative, fontSize: textMD, decoration: TextDecoration.none),
+                                    style: TextStyle(color: context.colours.tertiaryNegative, fontSize: textMD, decoration: TextDecoration.none),
                                   ),
                                 ),
                               ),
                               Text(
                                 "${parts[1]}".trim(),
-                                style: TextStyle(color: colours.primaryLight, fontSize: textMD, decoration: TextDecoration.none),
+                                style: TextStyle(color: context.colours.primaryLight, fontSize: textMD, decoration: TextDecoration.none),
                               ),
                               Text(
                                 "${parts[2]}".trim(),
-                                style: TextStyle(color: colours.secondaryLight, fontSize: textMD, decoration: TextDecoration.none),
+                                style: TextStyle(color: context.colours.secondaryLight, fontSize: textMD, decoration: TextDecoration.none),
                               ),
                             ],
                           );

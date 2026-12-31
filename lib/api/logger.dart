@@ -5,15 +5,14 @@ import 'dart:io';
 import 'package:GitSync/api/accessibility_service_helper.dart';
 import 'package:GitSync/api/helper.dart';
 import 'package:GitSync/api/issue_duplicate_finder.dart';
+import 'package:GitSync/api/remote_censor.dart';
 import 'package:GitSync/api/manager/auth/github_manager.dart';
 import 'package:GitSync/api/manager/settings_manager.dart';
-import 'package:GitSync/main.dart';
 import 'package:GitSync/type/git_provider.dart';
 import 'package:GitSync/ui/dialog/github_issue_oauth.dart' as GithubIssueOauthDialog;
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:GitSync/constant/strings.dart';
 import 'package:GitSync/api/manager/storage.dart';
@@ -22,7 +21,7 @@ import 'package:mixin_logger/mixin_logger.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../global.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:GitSync/ui/dialog/error_occurred.dart' as ErrorOccurredDialog;
+import 'package:GitSync/ui/dialog/error_sheet.dart' as ErrorSheetDialog;
 
 import '../ui/dialog/github_issue_report.dart' as GithubIssueReportDialog;
 import '../ui/dialog/issue_duplicate_found.dart' as IssueDuplicateFoundDialog;
@@ -126,11 +125,14 @@ enum From { GLOBAL_SETTINGS, ERROR_DIALOG, CODE_EDITOR, SYNC_DURING_DETACHED_HEA
 
 void notificationClicked(NotificationResponse _) {
   Logger.notifClicked = true;
-  runApp(const ProviderScope(child: MyApp()));
 }
 
 class Logger {
   static const int _errorNotificationId = 1757;
+  static final Object _errorRepoIndexZoneKey = Object();
+
+  static R runWithRepoIndex<R>(int? repoIndex, R Function() body) =>
+      repoIndex == null ? body() : runZoned(body, zoneValues: {_errorRepoIndexZoneKey: repoIndex});
   static final FlutterLocalNotificationsPlugin notificationsPlugin = FlutterLocalNotificationsPlugin();
   static bool notifClicked = false;
 
@@ -146,40 +148,81 @@ class Logger {
   }
 
   static void log(dynamic message, {LogType type = LogType.TEST}) {
-    i("${type.name}: ${message?.toString() ?? "null"}");
+    i(censorRemotesIn("${type.name}: ${message?.toString() ?? "null"}"));
   }
 
   static void gmLog(dynamic message, {LogType type = LogType.TEST}) {
-    w("${type.name}: ${message?.toString() ?? "null"}");
+    w(censorRemotesIn("${type.name}: ${message?.toString() ?? "null"}"));
   }
 
   static void logError(LogType type, dynamic error, StackTrace stackTrace, {String? errorContent, bool causeError = true}) async {
-    e("${type.name}: ${"${stackTrace.toString()}\nError: ${error.toString()}"}");
+    final scopedRepoIndex = Zone.current[_errorRepoIndexZoneKey] as int?;
+    e(censorRemotesIn("${type.name}: ${"${stackTrace.toString()}\nError: ${error.toString()}"}"));
     if (!causeError) return;
 
-    await repoManager.setStringNullable(StorageKey.repoman_erroring, errorContent ?? error.toString());
-    await sendBugReportNotification(errorContent);
+    final repoIndex = scopedRepoIndex ?? await repoManager.getInt(StorageKey.repoman_repoIndex);
+    await repoManager.setStringNullable(
+      StorageKey.repoman_erroring,
+      jsonEncode({
+        'message': censorRemotesIn(errorContent ?? error.toString()),
+        'type': type.name,
+        'time': DateTime.now().toIso8601String(),
+        'repoIndex': repoIndex,
+      }),
+    );
+    await sendBugReportNotification(errorContent == null ? null : censorRemotesIn(errorContent));
   }
 
   static Future<void> dismissError(BuildContext? context) async {
     debounce(dismissErrorDebounceReference, 500, () async {
-      final error = await repoManager.getStringNullable(StorageKey.repoman_erroring);
-      if (error == null) return;
+      final storedError = await repoManager.getStringNullable(StorageKey.repoman_erroring);
+      if (storedError == null || storedError.isEmpty) return;
+      var error = storedError;
+      LogType? errorType;
+      DateTime? errorTime;
+      int? errorRepoIndex;
+      try {
+        final decoded = jsonDecode(storedError);
+        if (decoded is Map) {
+          final message = decoded['message'];
+          if (message is String) error = message;
+          final typeName = decoded['type'];
+          if (typeName is String) {
+            for (final value in LogType.values) {
+              if (value.name == typeName) {
+                errorType = value;
+                break;
+              }
+            }
+          }
+          final timeValue = decoded['time'];
+          if (timeValue is String) errorTime = DateTime.tryParse(timeValue);
+          final repoIndexValue = decoded['repoIndex'];
+          if (repoIndexValue is int) errorRepoIndex = repoIndexValue;
+        }
+      } catch (_) {}
 
       try {
         await notificationsPlugin.cancel(_errorNotificationId);
       } catch (e) {}
 
-      print(ErrorOccurredDialog.errorDialogKey.currentContext);
+      print(ErrorSheetDialog.errorSheetKey.currentContext);
 
-      if (ErrorOccurredDialog.errorDialogKey.currentContext != null) {
-        Navigator.of(context ?? ErrorOccurredDialog.errorDialogKey.currentContext!).canPop()
-            ? Navigator.pop(context ?? ErrorOccurredDialog.errorDialogKey.currentContext!)
+      if (ErrorSheetDialog.errorSheetKey.currentContext != null) {
+        Navigator.of(context ?? ErrorSheetDialog.errorSheetKey.currentContext!).canPop()
+            ? Navigator.pop(context ?? ErrorSheetDialog.errorSheetKey.currentContext!)
             : null;
       }
       if (context == null) return;
 
-      await ErrorOccurredDialog.showDialog(context, error, () => Logger.reportIssue(context, From.ERROR_DIALOG, errorMessage: error));
+      await ErrorSheetDialog.showErrorSheet(
+        context,
+        error,
+        () => Logger.reportIssue(context, From.ERROR_DIALOG, errorMessage: error),
+        type: errorType,
+        time: errorTime,
+        repoIndex: errorRepoIndex,
+      );
       await repoManager.setStringNullable(StorageKey.repoman_erroring, null);
     });
   }
@@ -245,6 +288,7 @@ class Logger {
       minimalRepro,
       includeLogFiles,
     ) async {
+      final t = context.t;
       final logs = !includeLogFiles
           ? ""
           : utf8.decode(utf8.encode((await _generateLogs()).split("\n").reversed.join("\n")).take(62 * 1024).toList(), allowMalformed: true);
@@ -349,6 +393,8 @@ $logs
 
     String appVersion = '${packageInfo.version}+${packageInfo.buildNumber}';
 
+    final remoteUrl = (await uiSettingsManager.getStringList(StorageKey.setman_remoteUrlLink)).firstOrNull;
+
     final entries = <(String, String)>[
       ('Platform', Platform.isIOS ? 'iOS' : 'Android'),
       ('Device Model', deviceModel),
@@ -358,6 +404,7 @@ $logs
         'Git Provider',
         '${await uiSettingsManager.getStringNullable(StorageKey.setman_gitProvider)}${await uiSettingsManager.getBool(StorageKey.setman_githubScopedOauth) ? " (scoped)" : ""}',
       ),
+      if (remoteUrl != null && remoteUrl.isNotEmpty) ('Remote', censorRemote(remoteUrl)),
     ];
 
     if (await AccessibilityServiceHelper.isAccessibilityServiceEnabled()) {
@@ -405,6 +452,6 @@ $logs
       logFile = File(fileWithMax.path);
     }
     final logsString = (await logFile.exists()) ? (await logFile.readAsLines()).join("\n") : "";
-    return logsString;
+    return censorRemotesIn(logsString);
   }
 }

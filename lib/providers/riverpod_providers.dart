@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:GitSync/api/manager/auth/auth_profile_manager.dart';
+import 'package:GitSync/api/manager/auth/auth_profile_store.dart';
 import 'package:GitSync/api/manager/git_manager.dart';
 import 'package:GitSync/api/manager/settings_manager.dart';
 import 'package:GitSync/api/manager/storage.dart';
@@ -8,20 +10,30 @@ import 'package:GitSync/api/logger.dart';
 import 'package:GitSync/constant/strings.dart';
 import 'package:GitSync/global.dart';
 import 'package:GitSync/src/rust/api/git_manager.dart' as GitManagerRs;
+import 'package:GitSync/type/auth_profile.dart';
 import 'package:GitSync/type/git_provider.dart';
+import 'package:GitSync/type/remote_entry.dart';
 import 'package:GitSync/type/showcase_feature.dart';
 import 'package:GitSync/api/manager/auth/git_provider_manager.dart';
 
 abstract class SettingNotifier<T> extends AsyncNotifier<T> {
-  Future<T> read();
-  Future<void> write(T value);
+  Future<T> read(SettingsManager manager);
+  Future<void> write(SettingsManager manager, T value);
+
+  SettingsManager? _scopedManager;
+
+  SettingsManager get manager => _scopedManager ?? uiSettingsManager;
 
   @override
-  Future<T> build() => read();
+  Future<T> build() async {
+    final manager = await SettingsManager.scoped(await repoManager.getInt(StorageKey.repoman_repoIndex));
+    _scopedManager = manager;
+    return read(manager);
+  }
 
-  void set(T value) {
+  Future<void> set(T value) async {
     state = AsyncData(value);
-    write(value);
+    await write(manager, value);
   }
 }
 
@@ -32,31 +44,42 @@ abstract class CachedGitNotifier<T> extends AsyncNotifier<T> {
 
   SettingsManager? _scopedManager;
 
+  bool cacheOnly = false;
+
   Future<bool> _isCurrentIndex(int buildIndex) async => await repoManager.getInt(StorageKey.repoman_repoIndex) == buildIndex;
+
+  Future<SettingsManager> _scope() async {
+    final manager = await SettingsManager.scoped(await repoManager.getInt(StorageKey.repoman_repoIndex));
+    _scopedManager = manager;
+    return manager;
+  }
 
   @override
   Future<T> build() async {
+    if (cacheOnly) return readCache(await _scope());
+
     var cancelled = false;
     ref.onDispose(() => cancelled = true);
+
+    final repoIndex = await repoManager.getInt(StorageKey.repoman_repoIndex);
+    final manager = await SettingsManager.scoped(repoIndex);
+    _scopedManager = manager;
 
     bool cacheValid = true;
     late T cached;
     try {
-      cached = await readCache(uiSettingsManager);
+      cached = await readCache(manager);
     } catch (e, s) {
       cacheValid = false;
       Logger.logError(LogType.Global, e, s);
     }
 
     if (cacheValid) {
-      final repoIndex = await repoManager.getInt(StorageKey.repoman_repoIndex);
       final hasCache = cached != null && (cached is! List || cached.isNotEmpty) && (cached is! Map || cached.isNotEmpty);
       if (hasCache) {
         state = AsyncData(cached);
         () async {
           try {
-            final manager = await SettingsManager.scoped(repoIndex);
-            _scopedManager = manager;
             final live = await fetchLive();
             if (!cancelled && await _isCurrentIndex(repoIndex)) {
               state = AsyncData(live);
@@ -75,10 +98,6 @@ abstract class CachedGitNotifier<T> extends AsyncNotifier<T> {
       }
     }
 
-    final repoIndex = await repoManager.getInt(StorageKey.repoman_repoIndex);
-    final manager = await SettingsManager.scoped(repoIndex);
-    _scopedManager = manager;
-
     final live = await fetchLive();
     if (!cancelled && await _isCurrentIndex(repoIndex)) {
       await writeCache(manager, live);
@@ -86,12 +105,18 @@ abstract class CachedGitNotifier<T> extends AsyncNotifier<T> {
     return live;
   }
 
-  void set(T value) {
+  Future<void> set(T value) async {
     state = AsyncData(value);
-    writeCache(_scopedManager ?? uiSettingsManager, value);
+    await writeCache(_scopedManager ?? uiSettingsManager, value);
   }
 
   Future<T?> refresh() async {
+    if (cacheOnly) {
+      final cached = await readCache(await _scope());
+      state = AsyncData(cached);
+      return cached;
+    }
+
     final repoIndex = await repoManager.getInt(StorageKey.repoman_repoIndex);
     final manager = await SettingsManager.scoped(repoIndex);
     _scopedManager = manager;
@@ -159,6 +184,220 @@ class ListRemotesNotifier extends CachedGitNotifier<List<String>> {
 }
 
 final listRemotesProvider = AsyncNotifierProvider<ListRemotesNotifier, List<String>>(ListRemotesNotifier.new);
+
+class RemotesNotifier extends AsyncNotifier<List<RemoteEntry>> {
+  Future<List<RemoteEntry>> _readEntries() async {
+    final dirPath = (await ref.read(gitDirPathProvider.future))?.$2;
+    if (dirPath == null) return const [];
+    final entries = await GitManager.getRemoteEntries(dirPath);
+    return [for (final (name, url, webUrl) in entries) RemoteEntry(name: name, url: url, webUrl: webUrl)];
+  }
+
+  @override
+  Future<List<RemoteEntry>> build() async {
+    final dirPath = (await ref.watch(gitDirPathProvider.future))?.$2;
+    if (dirPath == null) return const [];
+    final entries = await GitManager.getRemoteEntries(dirPath);
+    return [for (final (name, url, webUrl) in entries) RemoteEntry(name: name, url: url, webUrl: webUrl)];
+  }
+
+  RemoteEntry? _find(List<RemoteEntry> entries, String? name) {
+    if (name == null) return null;
+    for (final entry in entries) {
+      if (!entry.pending && entry.name == name) return entry;
+    }
+    return null;
+  }
+
+  Future<void> _syncRelated(List<RemoteEntry> entries, {String? activeName}) {
+    state = AsyncData(entries);
+    final writes = <Future<void>>[];
+    final real = entries.where((entry) => !entry.pending).toList();
+    writes.add(ref.read(listRemotesProvider.notifier).set([for (final entry in real) entry.name]));
+    final resolvedActive = activeName ?? ref.read(remoteNameProvider).valueOrNull;
+    if (resolvedActive != null) {
+      writes.add(ref.read(remoteNameProvider.notifier).set(resolvedActive));
+    }
+    writes.add(ref.read(remoteUrlLinkProvider.notifier).set(_find(real, resolvedActive)?.link));
+    return Future.wait(writes);
+  }
+
+  Future<void> refreshEntries() async {
+    state = AsyncData(await _readEntries());
+  }
+
+  Future<void> select(String name) async {
+    await _syncRelated(state.valueOrNull ?? const [], activeName: name);
+  }
+
+  Future<bool> addRemote(String name, String url) async {
+    final previous = state.valueOrNull ?? const <RemoteEntry>[];
+    final existed = previous.any((entry) => entry.name == name);
+    state = AsyncData([
+      ...previous,
+      RemoteEntry(name: name, url: url, webUrl: GitManager.remoteWebUrl(url), pending: true),
+    ]);
+    try {
+      await runGitOperation(LogType.AddRemote, (event) => event, {"name": name, "url": url});
+      final entries = await _readEntries();
+      final added = !existed && entries.any((entry) => entry.name == name);
+      if (added) {
+        await _syncRelated(entries, activeName: name);
+      } else {
+        state = AsyncData(entries);
+      }
+      return added;
+    } catch (_) {
+      state = AsyncData(previous);
+      return false;
+    }
+  }
+
+  Future<bool> editUrl(String name, String url) async {
+    final previous = state.valueOrNull ?? const <RemoteEntry>[];
+    final index = previous.indexWhere((entry) => entry.name == name);
+    if (index < 0) return false;
+    final optimistic = [...previous];
+    optimistic[index] = previous[index].copyWith(url: url, webUrl: GitManager.remoteWebUrl(url));
+    await _syncRelated(optimistic);
+    try {
+      await runGitOperation(LogType.SetRemoteUrl, (event) => event, {"newRemoteUrl": url, "remoteName": name});
+      final entries = await _readEntries();
+      final updated = entries.any((entry) => entry.name == name && entry.url == url);
+      await _syncRelated(entries);
+      return updated;
+    } catch (_) {
+      await _syncRelated(previous);
+      return false;
+    }
+  }
+
+  Future<bool> rename(String name, String newName) async {
+    final previous = state.valueOrNull ?? const <RemoteEntry>[];
+    final index = previous.indexWhere((entry) => entry.name == name);
+    if (index < 0) return false;
+    final previousActive = ref.read(remoteNameProvider).valueOrNull;
+    final wasActive = previousActive == name;
+    final optimistic = [...previous];
+    optimistic[index] = previous[index].copyWith(name: newName);
+    await _syncRelated(optimistic, activeName: wasActive ? newName : previousActive);
+    try {
+      await runGitOperation(LogType.RenameRemote, (event) => event, {"oldName": name, "newName": newName});
+      final entries = await _readEntries();
+      final renamed = entries.any((entry) => entry.name == newName) && !entries.any((entry) => entry.name == name);
+      if (renamed) {
+        final manager = await SettingsManager.scoped(await repoManager.getInt(StorageKey.repoman_repoIndex));
+        await manager.renameRemoteAuthProfile(name, newName);
+      }
+      await _syncRelated(entries, activeName: renamed && wasActive ? newName : previousActive);
+      return renamed;
+    } catch (_) {
+      await _syncRelated(previous, activeName: previousActive);
+      return false;
+    }
+  }
+
+  Future<bool> remove(String name) async {
+    final previous = state.valueOrNull ?? const <RemoteEntry>[];
+    if (previous.where((entry) => !entry.pending).length <= 1) return false;
+    final index = previous.indexWhere((entry) => entry.name == name);
+    if (index < 0) return false;
+    final previousActive = ref.read(remoteNameProvider).valueOrNull;
+    final wasActive = previousActive == name;
+    final optimistic = [...previous]..removeAt(index);
+    final optimisticActive = wasActive && optimistic.isNotEmpty ? optimistic.first.name : previousActive;
+    await _syncRelated(optimistic, activeName: optimisticActive);
+    try {
+      await runGitOperation(LogType.DeleteRemote, (event) => event, {"name": name});
+      final entries = await _readEntries();
+      final deleted = !entries.any((entry) => entry.name == name);
+      if (deleted) {
+        final manager = await SettingsManager.scoped(await repoManager.getInt(StorageKey.repoman_repoIndex));
+        await manager.removeRemoteAuthProfile(name);
+        final activeAfter = wasActive && entries.isNotEmpty ? entries.first.name : previousActive;
+        await _syncRelated(entries, activeName: activeAfter);
+      } else {
+        await _syncRelated(entries, activeName: previousActive);
+      }
+      return deleted;
+    } catch (_) {
+      await _syncRelated(previous, activeName: previousActive);
+      return false;
+    }
+  }
+}
+
+final remotesProvider = AsyncNotifierProvider<RemotesNotifier, List<RemoteEntry>>(RemotesNotifier.new);
+
+class AuthProfilesNotifier extends AsyncNotifier<List<AuthProfile>> {
+  @override
+  Future<List<AuthProfile>> build() async {
+    await AuthProfileManager.ensureMigrated();
+    return AuthProfileStore.load();
+  }
+
+  Future<void> refreshProfiles() async {
+    state = AsyncData(await AuthProfileStore.load());
+  }
+
+  Future<AuthProfile> addOrReuse(AuthProfile draft) async {
+    final profile = await AuthProfileStore.addOrReuse(draft);
+    await refreshProfiles();
+    return profile;
+  }
+
+  Future<void> updateProfile(AuthProfile profile) async {
+    await AuthProfileStore.saveProfile(profile);
+    await refreshProfiles();
+    _invalidateAuthState();
+  }
+
+  Future<AuthProfile?> reauthorizeProfile(AuthProfile profile, {List<String>? requiredScopes}) async {
+    final updated = await AuthProfileManager.reauthorizeProfile(profile, requiredScopes: requiredScopes);
+    if (updated == null) return null;
+    await refreshProfiles();
+    _invalidateAuthState();
+    return updated;
+  }
+
+  Future<void> deleteProfile(String id) async {
+    await AuthProfileManager.deleteProfile(id);
+    await refreshProfiles();
+    _invalidateAuthState();
+  }
+
+  Future<void> assignToCurrentRepo(
+    AuthProfile profile, {
+    required bool allRemotes,
+    required List<String> remoteNames,
+    required String activeRemote,
+    int? repoIndex,
+  }) async {
+    final index = repoIndex ?? await repoManager.getInt(StorageKey.repoman_repoIndex);
+    final manager = await SettingsManager.scoped(index);
+    await AuthProfileManager.assignToRepo(
+      manager,
+      profile,
+      allRemotes: allRemotes,
+      activeRemote: activeRemote,
+      remoteNames: remoteNames,
+    );
+    _invalidateAuthState();
+  }
+
+  void _invalidateAuthState() {
+    ref.invalidate(gitProviderProvider);
+    ref.invalidate(githubScopedOauthProvider);
+    ref.invalidate(isAuthenticatedProvider);
+  }
+}
+
+final authProfilesProvider = AsyncNotifierProvider<AuthProfilesNotifier, List<AuthProfile>>(AuthProfilesNotifier.new);
+
+final authProfileUsageProvider = FutureProvider<Map<String, List<String>>>((ref) async {
+  await ref.watch(authProfilesProvider.future);
+  return AuthProfileManager.usageByProfile();
+});
 
 class BranchNamesNotifier extends CachedGitNotifier<Map<String, String>> {
   @override
@@ -309,6 +548,8 @@ class RecentCommitsNotifier extends CachedGitNotifier<List<GitManagerRs.Commit>>
     final manager = await SettingsManager.scoped(repoIndex);
     _scopedManager = manager;
 
+    if (cacheOnly) return readCache(manager);
+
     var cancelled = false;
     ref.onDispose(() {
       cancelled = true;
@@ -320,11 +561,16 @@ class RecentCommitsNotifier extends CachedGitNotifier<List<GitManagerRs.Commit>>
     final cached = await readCache(manager);
 
     if (cached.isEmpty) {
-      ref.read(isLoadingCommitsProvider.notifier).state = true;
-      final live = await fetchLive();
-      await writeCache(manager, live);
-      ref.read(isLoadingCommitsProvider.notifier).state = false;
-      return live;
+      try {
+        ref.read(isLoadingCommitsProvider.notifier).state = true;
+        final live = await fetchLive();
+        await writeCache(manager, live);
+        return live;
+      } on OperationNotExecuted {
+        return cached;
+      } finally {
+        if (!cancelled) ref.read(isLoadingCommitsProvider.notifier).state = false;
+      }
     }
 
     () async {
@@ -352,20 +598,24 @@ class RecentCommitsNotifier extends CachedGitNotifier<List<GitManagerRs.Commit>>
   }
 
   Future<void> loadMore() async {
-    if (!_hasMoreCommits || ref.read(isLoadingCommitsProvider)) return;
+    if (cacheOnly || !_hasMoreCommits || ref.read(isLoadingCommitsProvider)) return;
     final repoIndex = await repoManager.getInt(StorageKey.repoman_repoIndex);
     final manager = await SettingsManager.scoped(repoIndex);
     final current = state.valueOrNull ?? [];
     ref.read(isLoadingCommitsProvider.notifier).state = true;
-    final moreCommits = await GitManager.getMoreRecentCommits(current.length);
-    if (moreCommits.isEmpty) {
-      _hasMoreCommits = false;
-    } else if (await _isCurrentIndex(repoIndex)) {
-      final updated = [...current, ...moreCommits];
-      state = AsyncData(updated);
-      await writeCache(manager, updated);
+    try {
+      final moreCommits = await GitManager.getMoreRecentCommits(current.length);
+      if (moreCommits == null) return;
+      if (moreCommits.isEmpty) {
+        _hasMoreCommits = false;
+      } else if (await _isCurrentIndex(repoIndex)) {
+        final updated = [...current, ...moreCommits];
+        state = AsyncData(updated);
+        await writeCache(manager, updated);
+      }
+    } finally {
+      ref.read(isLoadingCommitsProvider.notifier).state = false;
     }
-    ref.read(isLoadingCommitsProvider.notifier).state = false;
   }
 }
 
@@ -396,53 +646,53 @@ final recommendedActionProvider = AsyncNotifierProvider<RecommendedActionNotifie
 
 class SyncMessageEnabledNotifier extends SettingNotifier<bool> {
   @override
-  Future<bool> read() => uiSettingsManager.getBool(StorageKey.setman_syncMessageEnabled);
+  Future<bool> read(SettingsManager manager) => manager.getBool(StorageKey.setman_syncMessageEnabled);
 
   @override
-  Future<void> write(bool value) => uiSettingsManager.setBool(StorageKey.setman_syncMessageEnabled, value);
+  Future<void> write(SettingsManager manager, bool value) => manager.setBool(StorageKey.setman_syncMessageEnabled, value);
 }
 
 final syncMessageEnabledProvider = AsyncNotifierProvider<SyncMessageEnabledNotifier, bool>(SyncMessageEnabledNotifier.new);
 
 class LastSyncMethodNotifier extends SettingNotifier<String> {
   @override
-  Future<String> read() => uiSettingsManager.getString(StorageKey.setman_lastSyncMethod);
+  Future<String> read(SettingsManager manager) => manager.getString(StorageKey.setman_lastSyncMethod);
 
   @override
-  Future<void> write(String value) => uiSettingsManager.setString(StorageKey.setman_lastSyncMethod, value);
+  Future<void> write(SettingsManager manager, String value) => manager.setString(StorageKey.setman_lastSyncMethod, value);
 }
 
 final lastSyncMethodProvider = AsyncNotifierProvider<LastSyncMethodNotifier, String>(LastSyncMethodNotifier.new);
 
 class ClientModeEnabledNotifier extends SettingNotifier<bool> {
   @override
-  Future<bool> read() => uiSettingsManager.getClientModeEnabled();
+  Future<bool> read(SettingsManager manager) => manager.getClientModeEnabled();
 
   @override
-  Future<void> write(bool value) => uiSettingsManager.setBoolNullable(StorageKey.setman_clientModeEnabled, value);
+  Future<void> write(SettingsManager manager, bool value) => manager.setBoolNullable(StorageKey.setman_clientModeEnabled, value);
 }
 
 final clientModeEnabledProvider = AsyncNotifierProvider<ClientModeEnabledNotifier, bool>(ClientModeEnabledNotifier.new);
 
-class GitProviderNotifier extends SettingNotifier<GitProvider> {
+class GitProviderNotifier extends AsyncNotifier<GitProvider> {
   @override
-  Future<GitProvider> read() => uiSettingsManager.getGitProvider();
-
-  @override
-  Future<void> write(GitProvider value) => uiSettingsManager.setStringNullable(StorageKey.setman_gitProvider, value.name);
+  Future<GitProvider> build() async {
+    final manager = await SettingsManager.scoped(await repoManager.getInt(StorageKey.repoman_repoIndex));
+    return await manager.getGitProvider();
+  }
 }
 
 final gitProviderProvider = AsyncNotifierProvider<GitProviderNotifier, GitProvider>(GitProviderNotifier.new);
 
 class PostFooterNotifier extends SettingNotifier<String> {
   @override
-  Future<String> read() => uiSettingsManager.getPostFooter();
+  Future<String> read(SettingsManager manager) => manager.getPostFooter();
 
   @override
-  Future<void> write(String value) => uiSettingsManager.setStringNullable(StorageKey.setman_postFooter, value);
+  Future<void> write(SettingsManager manager, String value) => manager.setStringNullable(StorageKey.setman_postFooter, value);
 
   void clear() {
-    uiSettingsManager.setStringNullable(StorageKey.setman_postFooter, null);
+    manager.setStringNullable(StorageKey.setman_postFooter, null);
     ref.invalidateSelf();
   }
 }
@@ -451,13 +701,13 @@ final postFooterProvider = AsyncNotifierProvider<PostFooterNotifier, String>(Pos
 
 class AuthorNameNotifier extends SettingNotifier<String> {
   @override
-  Future<String> read() => uiSettingsManager.getAuthorName();
+  Future<String> read(SettingsManager manager) => manager.getAuthorName();
 
   @override
-  Future<void> write(String value) => uiSettingsManager.setStringNullable(StorageKey.setman_authorName, value);
+  Future<void> write(SettingsManager manager, String value) => manager.setStringNullable(StorageKey.setman_authorName, value);
 
   void clear() {
-    uiSettingsManager.setStringNullable(StorageKey.setman_authorName, null);
+    manager.setStringNullable(StorageKey.setman_authorName, null);
     ref.invalidateSelf();
   }
 }
@@ -466,13 +716,13 @@ final authorNameProvider = AsyncNotifierProvider<AuthorNameNotifier, String>(Aut
 
 class AuthorEmailNotifier extends SettingNotifier<String> {
   @override
-  Future<String> read() => uiSettingsManager.getAuthorEmail();
+  Future<String> read(SettingsManager manager) => manager.getAuthorEmail();
 
   @override
-  Future<void> write(String value) => uiSettingsManager.setStringNullable(StorageKey.setman_authorEmail, value);
+  Future<void> write(SettingsManager manager, String value) => manager.setStringNullable(StorageKey.setman_authorEmail, value);
 
   void clear() {
-    uiSettingsManager.setStringNullable(StorageKey.setman_authorEmail, null);
+    manager.setStringNullable(StorageKey.setman_authorEmail, null);
     ref.invalidateSelf();
   }
 }
@@ -481,25 +731,25 @@ final authorEmailProvider = AsyncNotifierProvider<AuthorEmailNotifier, String>(A
 
 class SyncMessageNotifier extends SettingNotifier<String> {
   @override
-  Future<String> read() => uiSettingsManager.getSyncMessage();
+  Future<String> read(SettingsManager manager) => manager.getSyncMessage();
 
   @override
-  Future<void> write(String value) => uiSettingsManager.setStringNullable(StorageKey.setman_syncMessage, value);
+  Future<void> write(SettingsManager manager, String value) => manager.setStringNullable(StorageKey.setman_syncMessage, value);
 
   void clear() {
-    uiSettingsManager.setStringNullable(StorageKey.setman_syncMessage, null);
+    manager.setStringNullable(StorageKey.setman_syncMessage, null);
     ref.invalidateSelf();
   }
 }
 
 final syncMessageProvider = AsyncNotifierProvider<SyncMessageNotifier, String>(SyncMessageNotifier.new);
 
-class GithubScopedOauthNotifier extends SettingNotifier<bool> {
+class GithubScopedOauthNotifier extends AsyncNotifier<bool> {
   @override
-  Future<bool> read() => uiSettingsManager.getBool(StorageKey.setman_githubScopedOauth);
-
-  @override
-  Future<void> write(bool value) => uiSettingsManager.setBool(StorageKey.setman_githubScopedOauth, value);
+  Future<bool> build() async {
+    final manager = await SettingsManager.scoped(await repoManager.getInt(StorageKey.repoman_repoIndex));
+    return await manager.getBool(StorageKey.setman_githubScopedOauth);
+  }
 }
 
 final githubScopedOauthProvider = AsyncNotifierProvider<GithubScopedOauthNotifier, bool>(GithubScopedOauthNotifier.new);
@@ -627,20 +877,20 @@ final premiumStatusProvider = NotifierProvider<PremiumStatusNotifier, bool?>(Pre
 
 class RemoteNameNotifier extends SettingNotifier<String> {
   @override
-  Future<String> read() => uiSettingsManager.getRemote();
+  Future<String> read(SettingsManager manager) => manager.getRemote();
 
   @override
-  Future<void> write(String value) => uiSettingsManager.setStringNullable(StorageKey.setman_remote, value);
+  Future<void> write(SettingsManager manager, String value) => manager.setStringNullable(StorageKey.setman_remote, value);
 }
 
 final remoteNameProvider = AsyncNotifierProvider<RemoteNameNotifier, String>(RemoteNameNotifier.new);
 
 class PinnedShowcaseFeaturesNotifier extends SettingNotifier<List<String>> {
   @override
-  Future<List<String>> read() => uiSettingsManager.getStringList(StorageKey.setman_pinnedShowcaseFeatures);
+  Future<List<String>> read(SettingsManager manager) => manager.getStringList(StorageKey.setman_pinnedShowcaseFeatures);
 
   @override
-  Future<void> write(List<String> value) => uiSettingsManager.setStringList(StorageKey.setman_pinnedShowcaseFeatures, value);
+  Future<void> write(SettingsManager manager, List<String> value) => manager.setStringList(StorageKey.setman_pinnedShowcaseFeatures, value);
 }
 
 final pinnedShowcaseFeaturesProvider = AsyncNotifierProvider<PinnedShowcaseFeaturesNotifier, List<String>>(PinnedShowcaseFeaturesNotifier.new);
